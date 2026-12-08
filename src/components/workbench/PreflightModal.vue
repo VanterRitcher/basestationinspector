@@ -117,15 +117,15 @@ function handleConfirm() {
   const confirmed: ConfirmedSourceMapping[] = props.preflight.mappings.map((m) => {
     const row = formRows[m.directive.table];
     const ids = row?.candidateIds?.length
-      ? row.candidateIds
+      ? Array.from(row.candidateIds, (id) => String(id))
       : row?.candidateId
-        ? [row.candidateId]
+        ? [String(row.candidateId)]
         : [];
     return {
-      table: m.directive.table,
+      table: String(m.directive.table),
       candidateId: ids[0] ?? null,
       candidateIds: ids,
-      headerRowIndex: row?.headerRowIndex ?? 0,
+      headerRowIndex: Number(row?.headerRowIndex ?? 0),
     };
   });
   emit('confirm', confirmed);

@@ -100,11 +100,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         : '正在加载内置 4G/5G 共模基站演示样例并执行预检...';
     try {
       const bundle = await window.bsiApi.getExampleBundle(bundleId);
-      sqlPath.value = bundle.sqlPath;
-      dataFilePaths.value = bundle.dataFilePaths;
+      const rawSqlPath = String(bundle.sqlPath);
+      const rawDataPaths = [...bundle.dataFilePaths];
+      sqlPath.value = rawSqlPath;
+      dataFilePaths.value = [...rawDataPaths];
       const result = await window.bsiApi.preflight({
-        sqlPath: bundle.sqlPath,
-        dataFilePaths: bundle.dataFilePaths,
+        sqlPath: rawSqlPath,
+        dataFilePaths: rawDataPaths,
       });
       preflightResult.value = result;
       preflightModalOpen.value = true;
@@ -152,9 +154,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     isBusy.value = true;
     busyText.value = '正在内存 DuckDB (:memory:) 中入库并执行核查脚本...';
     try {
+      const plainMappings: ConfirmedSourceMapping[] = mappings.map((m) => ({
+        table: String(m.table),
+        candidateId: m.candidateId ? String(m.candidateId) : null,
+        candidateIds: m.candidateIds ? Array.from(m.candidateIds, String) : undefined,
+        headerRowIndex: m.headerRowIndex !== undefined ? Number(m.headerRowIndex) : undefined,
+        headerRowByCandidate: m.headerRowByCandidate
+          ? { ...m.headerRowByCandidate }
+          : undefined,
+      }));
       const summary = await window.bsiApi.executeBuild({
-        sqlPath: sqlPath.value,
-        mappings,
+        sqlPath: String(sqlPath.value),
+        mappings: plainMappings,
       });
       // Reset cached topology from any prior run
       const topoStore = useTopologyStore();
@@ -181,7 +192,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     isBusy.value = true;
     busyText.value = '正在生成带异常标红样式的 Excel 报表...';
     try {
-      const res = await window.bsiApi.exportExcel({ datasetIds });
+      const res = await window.bsiApi.exportExcel({
+        datasetIds: datasetIds ? Array.from(datasetIds, String) : undefined,
+      });
       if (!res.canceled && res.outputPath) {
         showToast(
           `导出成功：${res.sheetCount} 个 Sheet，共 ${res.totalRows} 行 → ${res.outputPath}`
