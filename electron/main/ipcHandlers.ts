@@ -1,0 +1,179 @@
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { IPC_CHANNELS } from '@shared/ipc';
+import type {
+  BuildSummary,
+  ConfirmedSourceMapping,
+  ExampleBundleInfo,
+  ExportDatasetRequest,
+  ExportResult,
+  NeListQuery,
+  NeListResult,
+  NeTopologyPayload,
+  PagedTableQuery,
+  PagedTableResult,
+  PreflightResult,
+  SessionStatus,
+} from '@shared/types';
+import type { WorkerManager } from './workerManager';
+
+function resolveExamplesDir(): string {
+  const candidates = [
+    path.join(process.resourcesPath, 'examples'),
+    path.join(app.getAppPath(), 'examples'),
+    path.join(process.cwd(), 'examples'),
+    path.join(__dirname, '..', '..', 'examples'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) {
+      return dir;
+    }
+  }
+  throw new Error(`未找到内置演示目录 examples/ (已搜索: ${candidates.join(', ')})`);
+}
+
+export function registerIpcHandlers(
+  workerManager: WorkerManager,
+  getMainWindow: () => BrowserWindow | null
+): void {
+  ipcMain.handle(IPC_CHANNELS.PICK_DATA_FILES, async (): Promise<string[]> => {
+    const win = getMainWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择网管导出数据文件（支持多选 CSV / Excel）',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: '数据表文件 (CSV / Excel)', extensions: ['csv', 'xlsx', 'xls'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return res.canceled ? [] : res.filePaths;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PICK_SQL_FILE, async (): Promise<string | null> => {
+    const win = getMainWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择场景 SQL 核查模板文件',
+      properties: ['openFile'],
+      filters: [
+        { name: 'SQL 模板文件', extensions: ['sql'] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GET_EXAMPLE_BUNDLE, async (): Promise<ExampleBundleInfo> => {
+    const dir = resolveExamplesDir();
+    const entries = fs.readdirSync(dir).sort();
+    const sqlFile = entries.find((f) => f.toLowerCase().endsWith('.sql'));
+    if (!sqlFile) {
+      throw new Error(`演示目录 ${dir} 中未找到 .sql 模板文件`);
+    }
+    const dataFiles = entries.filter((f) => /\.(csv|xlsx|xls)$/i.test(f));
+    return {
+      sqlPath: path.join(dir, sqlFile),
+      dataFilePaths: dataFiles.map((f) => path.join(dir, f)),
+    };
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.PREFLIGHT,
+    async (
+      _event,
+      params: { sqlPath: string; dataFilePaths: string[] }
+    ): Promise<PreflightResult> => {
+      return workerManager.call<PreflightResult>('preflight', params);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXECUTE_BUILD,
+    async (
+      _event,
+      params: { sqlPath: string; mappings: ConfirmedSourceMapping[] }
+    ): Promise<BuildSummary> => {
+      const summary = await workerManager.call<BuildSummary>('executeBuild', params);
+      workerManager.setSessionId(summary.sessionId);
+      return summary;
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_DATASET,
+    async (_event, query: PagedTableQuery): Promise<PagedTableResult> => {
+      return workerManager.call<PagedTableResult>('queryDataset', query);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_NE_LIST,
+    async (_event, query: NeListQuery): Promise<NeListResult> => {
+      return workerManager.call<NeListResult>('queryNeList', query);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_NE_TOPOLOGY,
+    async (_event, neId: string): Promise<NeTopologyPayload> => {
+      return workerManager.call<NeTopologyPayload>('queryNeTopology', { neId });
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.EXPORT_EXCEL,
+    async (_event, req: ExportDatasetRequest): Promise<ExportResult> => {
+      let outputPath = req.outputPath;
+      if (!outputPath) {
+        const win = getMainWindow();
+        const timestamp = new Date()
+          .toISOString()
+          .replace(/[:.]/g, '-')
+          .slice(0, 19);
+        const saveOptions: Electron.SaveDialogOptions = {
+          title: '导出静态核查与统计报表',
+          defaultPath: `BaseStation_Inspection_${timestamp}.xlsx`,
+          filters: [{ name: 'Excel 工作簿 (*.xlsx)', extensions: ['xlsx'] }],
+        };
+        const saveRes = win
+          ? await dialog.showSaveDialog(win, saveOptions)
+          : await dialog.showSaveDialog(saveOptions);
+        if (saveRes.canceled || !saveRes.filePath) {
+          return { canceled: true };
+        }
+        outputPath = saveRes.filePath;
+      }
+
+      return workerManager.call<ExportResult>('exportExcel', {
+        datasetIds: req.datasetIds,
+        outputPath,
+      });
+    }
+  );
+
+  ipcMain.handle(IPC_CHANNELS.RESET_SESSION, async (): Promise<SessionStatus> => {
+    await workerManager.destroyWorker();
+    return {
+      hasSession: false,
+      workerPid: workerManager.getWorkerPid(),
+      memoryOnly: true,
+      sessionId: null,
+    };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GET_SESSION_STATUS, async (): Promise<SessionStatus> => {
+    const sessionId = workerManager.getSessionId();
+    return {
+      hasSession: sessionId !== null,
+      workerPid: workerManager.getWorkerPid(),
+      memoryOnly: true,
+      sessionId,
+    };
+  });
+}

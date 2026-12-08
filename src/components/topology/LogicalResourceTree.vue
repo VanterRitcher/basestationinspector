@@ -1,0 +1,485 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Cpu,
+  Layers,
+  Radio,
+  Search,
+  Sparkles,
+} from 'lucide-vue-next';
+import type { NeTopologyPayload, UiCell } from '@shared/types';
+import { useTopologyStore } from '@/stores/topology';
+
+const props = defineProps<{
+  neId: string;
+  topology: NeTopologyPayload;
+}>();
+
+const topoStore = useTopologyStore();
+const ui = computed(() => topoStore.ensureUi(props.neId));
+const highlights = computed(() => topoStore.getHighlights(props.neId));
+
+const search = ref('');
+const collapsedSuperCells = ref<Set<string>>(new Set());
+
+const boardLabelMap = computed(() => {
+  const m = new Map<string, string>();
+  for (const b of props.topology.boards) {
+    m.set(b.board_id, b.slot_label || b.board_id);
+  }
+  return m;
+});
+
+const rfLabelMap = computed(() => {
+  const m = new Map<string, { label: string; type: string }>();
+  for (const r of props.topology.rfUnits) {
+    m.set(r.rf_id, { label: r.label, type: r.unit_type });
+  }
+  return m;
+});
+
+interface SuperCellGroup {
+  superCellId: string;
+  superCellName: string;
+  cells: UiCell[];
+}
+
+const filteredCells = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  if (!q) return props.topology.cells;
+  return props.topology.cells.filter((c) => {
+    return (
+      c.cell_id.toLowerCase().includes(q) ||
+      c.cell_name.toLowerCase().includes(q) ||
+      (c.super_cell_name ?? '').toLowerCase().includes(q) ||
+      c.ref_board_id.toLowerCase().includes(q) ||
+      c.phy_board_id.toLowerCase().includes(q)
+    );
+  });
+});
+
+const superCellGroups = computed<SuperCellGroup[]>(() => {
+  const map = new Map<string, SuperCellGroup>();
+  for (const c of filteredCells.value) {
+    if (!c.super_cell_id) continue;
+    let group = map.get(c.super_cell_id);
+    if (!group) {
+      group = {
+        superCellId: c.super_cell_id,
+        superCellName: c.super_cell_name || c.super_cell_id,
+        cells: [],
+      };
+      map.set(c.super_cell_id, group);
+    }
+    group.cells.push(c);
+  }
+  // Sort PRIMARY before SECONDARY inside each SuperCell
+  for (const g of map.values()) {
+    g.cells.sort((a, b) => {
+      if (a.super_role === 'PRIMARY' && b.super_role !== 'PRIMARY') return -1;
+      if (b.super_role === 'PRIMARY' && a.super_role !== 'PRIMARY') return 1;
+      return a.cell_id.localeCompare(b.cell_id);
+    });
+  }
+  return Array.from(map.values());
+});
+
+const standaloneCells = computed(() =>
+  filteredCells.value.filter((c) => !c.super_cell_id)
+);
+
+const standaloneBoards = computed(() => {
+  const poolIds = new Set(props.topology.pools.map((p) => p.pool_id));
+  return props.topology.boards.filter((b) => !b.pool_id || !poolIds.has(b.pool_id));
+});
+
+function toggleSuperCollapse(superId: string) {
+  const next = new Set(collapsedSuperCells.value);
+  if (next.has(superId)) next.delete(superId);
+  else next.add(superId);
+  collapsedSuperCells.value = next;
+}
+
+function formatRfTag(cell: UiCell): string {
+  if (cell.rf_ids.length === 0) return '未绑定射频';
+  if (cell.rf_ids.length === 1) {
+    const info = rfLabelMap.value.get(cell.rf_ids[0]);
+    return info ? info.label : cell.rf_ids[0];
+  }
+  const firstType = rfLabelMap.value.get(cell.rf_ids[0])?.type || 'pRRU';
+  return `${firstType === 'PRRU' ? 'pRRU' : firstType} ×${cell.rf_ids.length} 合并`;
+}
+
+function boardSlot(boardId: string): string {
+  if (!boardId) return '未关联';
+  return boardLabelMap.value.get(boardId) || boardId;
+}
+
+function isCellSelected(cellId: string): boolean {
+  return ui.value.selected?.kind === 'cell' && ui.value.selected.id === cellId;
+}
+
+function isSuperSelected(superId: string): boolean {
+  return ui.value.selected?.kind === 'supercell' && ui.value.selected.id === superId;
+}
+
+function isCellHighlighted(cellId: string): boolean {
+  return highlights.value.highlightedCellIds.has(cellId);
+}
+</script>
+
+<template>
+  <aside class="flex h-full flex-col overflow-hidden border-r border-slate-800 bg-slate-900/80">
+    <!-- Left Tabs Switcher -->
+    <div class="grid shrink-0 grid-cols-2 border-b border-slate-800 bg-slate-950/60 p-1 gap-1">
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer"
+        :class="
+          ui.leftTab === 'cells'
+            ? 'bg-slate-800 text-sky-300 shadow-sm'
+            : 'text-slate-400 hover:text-slate-200'
+        "
+        @click="topoStore.setLeftTab(neId, 'cells')"
+      >
+        <Radio class="h-3.5 w-3.5" />
+        <span>小区与超级小区</span>
+        <span class="rounded bg-slate-700/80 px-1 text-[10px] tabular-nums text-slate-300">
+          {{ topology.cells.length }}
+        </span>
+      </button>
+      <button
+        type="button"
+        class="flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer"
+        :class="
+          ui.leftTab === 'pools'
+            ? 'bg-slate-800 text-sky-300 shadow-sm'
+            : 'text-slate-400 hover:text-slate-200'
+        "
+        @click="topoStore.setLeftTab(neId, 'pools')"
+      >
+        <Layers class="h-3.5 w-3.5" />
+        <span>基带池容量</span>
+        <span class="rounded bg-slate-700/80 px-1 text-[10px] tabular-nums text-slate-300">
+          {{ topology.pools.length }}
+        </span>
+      </button>
+    </div>
+
+    <!-- TAB 1: Cells & SuperCells -->
+    <template v-if="ui.leftTab === 'cells'">
+      <div class="shrink-0 border-b border-slate-800/80 p-2.5">
+        <div class="relative">
+          <Search
+            class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
+          />
+          <input
+            v-model="search"
+            type="text"
+            placeholder="过滤小区名、超级小区、槽位..."
+            class="w-full rounded-md border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        <!-- SuperCell 2-Level Trees -->
+        <div v-if="superCellGroups.length > 0" class="space-y-2">
+          <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
+            超级小区组 ({{ superCellGroups.length }})
+          </div>
+
+          <div
+            v-for="group in superCellGroups"
+            :key="group.superCellId"
+            class="overflow-hidden rounded-lg border transition-colors"
+            :class="
+              isSuperSelected(group.superCellId)
+                ? 'border-amber-400 bg-amber-500/10'
+                : 'border-slate-800 bg-slate-950/60'
+            "
+          >
+            <!-- SuperCell Header Row -->
+            <div
+              class="flex items-center justify-between gap-1.5 px-2.5 py-2 cursor-pointer hover:bg-slate-800/60"
+              @click="topoStore.selectEntity(neId, { kind: 'supercell', id: group.superCellId })"
+            >
+              <div class="flex min-w-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  class="rounded p-0.5 text-slate-400 hover:bg-slate-700 cursor-pointer"
+                  @click.stop="toggleSuperCollapse(group.superCellId)"
+                >
+                  <ChevronRight
+                    v-if="collapsedSuperCells.has(group.superCellId)"
+                    class="h-3.5 w-3.5"
+                  />
+                  <ChevronDown v-else class="h-3.5 w-3.5" />
+                </button>
+                <Sparkles class="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span class="truncate text-xs font-semibold text-amber-200">
+                  {{ group.superCellName }}
+                </span>
+              </div>
+              <span class="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 tabular-nums">
+                {{ group.cells.length }} 小区
+              </span>
+            </div>
+
+            <!-- SuperCell Member Cells -->
+            <div
+              v-if="!collapsedSuperCells.has(group.superCellId)"
+              class="divide-y divide-slate-800/70 border-t border-slate-800/80 pl-3"
+            >
+              <div
+                v-for="cell in group.cells"
+                :key="cell.cell_id"
+                class="p-2 cursor-pointer transition-colors"
+                :class="
+                  isCellSelected(cell.cell_id)
+                    ? 'bg-sky-500/15 border-l-2 border-l-sky-400'
+                    : isCellHighlighted(cell.cell_id)
+                      ? 'bg-emerald-500/10 border-l-2 border-l-emerald-400'
+                      : 'hover:bg-slate-800/50 border-l-2 border-l-transparent'
+                "
+                @click="topoStore.selectEntity(neId, { kind: 'cell', id: cell.cell_id })"
+              >
+                <div class="flex items-center justify-between gap-1.5">
+                  <div class="flex min-w-0 items-center gap-1.5">
+                    <span
+                      v-if="cell.super_role === 'PRIMARY'"
+                      class="shrink-0 rounded bg-amber-400 px-1 py-0.2 text-[9px] font-extrabold text-slate-950"
+                    >
+                      [主]
+                    </span>
+                    <span
+                      v-else
+                      class="shrink-0 rounded border border-cyan-400/70 bg-cyan-950 px-1 py-0.2 text-[9px] font-bold text-cyan-300"
+                    >
+                      [辅]
+                    </span>
+                    <span class="truncate text-xs font-medium text-slate-100" :title="cell.cell_name">
+                      {{ cell.cell_name }}
+                    </span>
+                  </div>
+                  <span class="shrink-0 text-[10px] font-mono text-sky-300 tabular-nums">
+                    {{ cell.configured_bandwidth }}
+                  </span>
+                </div>
+
+                <!-- Compact Tags -->
+                <div class="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                  <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                    基带: {{ boardSlot(cell.ref_board_id) }}
+                  </span>
+                  <span
+                    class="rounded px-1.5 py-0.5"
+                    :class="
+                      cell.is_cross_board
+                        ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300 font-semibold'
+                        : 'bg-slate-800 text-slate-400'
+                    "
+                  >
+                    {{ cell.is_cross_board ? '⚠ 跨板光口: ' : '光口: '
+                    }}{{ boardSlot(cell.phy_board_id) }}
+                  </span>
+                  <span
+                    class="rounded px-1.5 py-0.5"
+                    :class="
+                      cell.rf_ids.length > 1
+                        ? 'bg-fuchsia-500/20 border border-fuchsia-500/40 text-fuchsia-200'
+                        : 'bg-slate-800 text-teal-300'
+                    "
+                  >
+                    {{ formatRfTag(cell) }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Standalone Cells -->
+        <div class="space-y-1.5">
+          <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            独立逻辑小区 ({{ standaloneCells.length }})
+          </div>
+
+          <div
+            v-for="cell in standaloneCells"
+            :key="cell.cell_id"
+            class="rounded-lg border p-2.5 cursor-pointer transition-colors"
+            :class="
+              isCellSelected(cell.cell_id)
+                ? 'border-sky-400 bg-sky-500/15'
+                : isCellHighlighted(cell.cell_id)
+                  ? 'border-emerald-400/70 bg-emerald-500/10'
+                  : 'border-slate-800 bg-slate-950/60 hover:border-slate-700 hover:bg-slate-800/40'
+            "
+            @click="topoStore.selectEntity(neId, { kind: 'cell', id: cell.cell_id })"
+          >
+            <div class="flex items-center justify-between gap-1.5">
+              <span class="truncate text-xs font-medium text-slate-100" :title="cell.cell_name">
+                {{ cell.cell_name }}
+              </span>
+              <span class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-sky-300 tabular-nums">
+                {{ cell.configured_bandwidth }}
+              </span>
+            </div>
+
+            <div class="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                基带: {{ boardSlot(cell.ref_board_id) }}
+              </span>
+              <span
+                class="rounded px-1.5 py-0.5"
+                :class="
+                  cell.is_cross_board
+                    ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300 font-semibold'
+                    : 'bg-slate-800 text-slate-400'
+                "
+              >
+                {{ cell.is_cross_board ? '⚠ 跨板光口: ' : '光口: '
+                }}{{ boardSlot(cell.phy_board_id) }}
+              </span>
+              <span
+                class="rounded px-1.5 py-0.5"
+                :class="
+                  cell.rf_ids.length > 1
+                    ? 'bg-fuchsia-500/20 border border-fuchsia-500/40 text-fuchsia-200 font-medium'
+                    : 'bg-slate-800 text-teal-300'
+                "
+              >
+                {{ formatRfTag(cell) }}
+              </span>
+            </div>
+          </div>
+
+          <div
+            v-if="superCellGroups.length === 0 && standaloneCells.length === 0"
+            class="py-8 text-center text-xs text-slate-500"
+          >
+            未找到匹配的逻辑小区
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- TAB 2: Baseband Pools & Board Static Capacity -->
+    <template v-else>
+      <div class="flex-1 overflow-y-auto p-2.5 space-y-3">
+        <!-- Pools -->
+        <div
+          v-for="pool in topology.pools"
+          :key="pool.pool_id"
+          class="rounded-lg border p-2.5 cursor-pointer transition-colors"
+          :class="
+            ui.selected?.kind === 'pool' && ui.selected.id === pool.pool_id
+              ? 'border-sky-400 bg-sky-500/10'
+              : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+          "
+          @click="topoStore.selectEntity(neId, { kind: 'pool', id: pool.pool_id })"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <Layers class="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span class="truncate text-xs font-semibold text-slate-100">{{ pool.pool_name }}</span>
+            </div>
+            <span
+              class="shrink-0 text-[11px] font-semibold tabular-nums"
+              :class="pool.configured_ratio > 1 ? 'text-rose-400' : 'text-sky-300'"
+            >
+              {{ pool.configured_capacity }} / {{ pool.total_capacity }}
+            </span>
+          </div>
+
+          <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+            <div
+              class="h-full rounded-full"
+              :class="
+                pool.configured_ratio > 1
+                  ? 'bg-rose-500'
+                  : pool.configured_ratio >= 0.85
+                    ? 'bg-amber-400'
+                    : 'bg-sky-400'
+              "
+              :style="{ width: `${Math.min(100, Math.round(pool.configured_ratio * 100))}%` }"
+            />
+          </div>
+
+          <!-- Member Boards inside Pool -->
+          <div class="mt-2.5 space-y-1.5">
+            <div
+              v-for="board in topology.boards.filter((b) => b.pool_id === pool.pool_id)"
+              :key="board.board_id"
+              class="flex items-center justify-between rounded border px-2 py-1.5 text-[11px] cursor-pointer"
+              :class="
+                ui.selected?.kind === 'board' && ui.selected.id === board.board_id
+                  ? 'border-sky-400 bg-sky-500/15'
+                  : 'border-slate-800 bg-slate-900/80 hover:border-slate-700'
+              "
+              @click.stop="topoStore.selectEntity(neId, { kind: 'board', id: board.board_id })"
+            >
+              <div class="flex items-center gap-1.5 min-w-0">
+                <Cpu class="h-3 w-3 text-slate-400 shrink-0" />
+                <span class="truncate font-medium text-slate-200">{{ board.slot_label }}</span>
+                <span class="text-[10px] text-slate-500">{{ board.board_model }}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0 tabular-nums">
+                <AlertTriangle
+                  v-if="board.configured_ratio > 1"
+                  class="h-3 w-3 text-rose-400"
+                />
+                <span
+                  :class="board.configured_ratio > 1 ? 'text-rose-400 font-bold' : 'text-slate-300'"
+                >
+                  {{ board.configured_capacity }}/{{ board.capacity_label }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Standalone Boards -->
+        <div v-if="standaloneBoards.length > 0" class="space-y-1.5">
+          <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+            独立基带板 ({{ standaloneBoards.length }})
+          </div>
+          <div
+            v-for="board in standaloneBoards"
+            :key="board.board_id"
+            class="rounded-lg border p-2.5 cursor-pointer"
+            :class="
+              ui.selected?.kind === 'board' && ui.selected.id === board.board_id
+                ? 'border-sky-400 bg-sky-500/15'
+                : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+            "
+            @click="topoStore.selectEntity(neId, { kind: 'board', id: board.board_id })"
+          >
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-slate-100">
+                {{ board.slot_label }} · {{ board.board_model }}
+              </span>
+              <span
+                class="tabular-nums font-semibold"
+                :class="board.configured_ratio > 1 ? 'text-rose-400' : 'text-emerald-300'"
+              >
+                {{ board.configured_capacity }} / {{ board.capacity_label }}
+              </span>
+            </div>
+            <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                class="h-full rounded-full"
+                :class="board.configured_ratio > 1 ? 'bg-rose-500' : 'bg-emerald-400'"
+                :style="{ width: `${Math.min(100, Math.round(board.configured_ratio * 100))}%` }"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+  </aside>
+</template>

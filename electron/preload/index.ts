@@ -1,0 +1,43 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
+import { IPC_CHANNELS, type BsiRendererApi } from '@shared/ipc';
+
+const api: BsiRendererApi = {
+  getPathForFile(file: File): string {
+    return webUtils.getPathForFile(file);
+  },
+  pickDataFiles() {
+    return ipcRenderer.invoke(IPC_CHANNELS.PICK_DATA_FILES);
+  },
+  pickSqlFile() {
+    return ipcRenderer.invoke(IPC_CHANNELS.PICK_SQL_FILE);
+  },
+  getExampleBundle() {
+    return ipcRenderer.invoke(IPC_CHANNELS.GET_EXAMPLE_BUNDLE);
+  },
+  preflight(params) {
+    return ipcRenderer.invoke(IPC_CHANNELS.PREFLIGHT, params);
+  },
+  executeBuild(params) {
+    return ipcRenderer.invoke(IPC_CHANNELS.EXECUTE_BUILD, params);
+  },
+  queryDataset(query) {
+    return ipcRenderer.invoke(IPC_CHANNELS.QUERY_DATASET, query);
+  },
+  queryNeList(query) {
+    return ipcRenderer.invoke(IPC_CHANNELS.QUERY_NE_LIST, query);
+  },
+  queryNeTopology(neId) {
+    return ipcRenderer.invoke(IPC_CHANNELS.QUERY_NE_TOPOLOGY, neId);
+  },
+  exportExcel(req) {
+    return ipcRenderer.invoke(IPC_CHANNELS.EXPORT_EXCEL, req);
+  },
+  resetSession() {
+    return ipcRenderer.invoke(IPC_CHANNELS.RESET_SESSION);
+  },
+  getSessionStatus() {
+    return ipcRenderer.invoke(IPC_CHANNELS.GET_SESSION_STATUS);
+  },
+};
+
+contextBridge.exposeInMainWorld('bsiApi', api);

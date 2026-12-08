@@ -1,0 +1,53 @@
+appId: com.basestation.inspector
+productName: BaseStation-Inspector
+copyright: Copyright © 2026 BaseStation-Inspector
+directories:
+  output: release
+  buildResources: build
+
+asar: true
+asarUnpack:
+  - "node_modules/@duckdb/**"
+  - "**/*.node"
+  - "**/*.dll"
+
+files:
+  - "dist/**/*"
+  - "package.json"
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+  - "!**/node_modules/*.d.ts"
+  - "!**/node_modules/.bin"
+  - "!**/*.map"
+
+extraResources:
+  - from: "examples"
+    to: "examples"
+    filter:
+      - "**/*"
+
+win:
+  icon: build/icon.ico
+  artifactName: "${productName}-${version}-win-${arch}-Green.${ext}"
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: BaseStation-Inspector
+  artifactName: "${productName}-${version}-Setup.${ext}"
+
+portable:
+  artifactName: "${productName}-${version}-Portable.${ext}"

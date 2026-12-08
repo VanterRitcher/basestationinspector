@@ -1,0 +1,389 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  FolderOpen,
+  Play,
+  Sparkles,
+  Table2,
+  UploadCloud,
+  X,
+} from 'lucide-vue-next';
+import { useWorkspaceStore } from '@/stores/workspace';
+import PreflightModal from './PreflightModal.vue';
+import ResultTablePanel from './ResultTablePanel.vue';
+
+const workspace = useWorkspaceStore();
+
+const isDragging = ref(false);
+const activeResultId = ref<string | null>(null);
+
+const allDatasets = computed(() => {
+  if (!workspace.buildSummary) return [];
+  return [...workspace.buildSummary.checks, ...workspace.buildSummary.views];
+});
+
+const activeDataset = computed(() => {
+  if (!allDatasets.value.length) return null;
+  return (
+    allDatasets.value.find((d) => d.id === activeResultId.value) ?? allDatasets.value[0]
+  );
+});
+
+watch(
+  () => workspace.buildSummary,
+  (summary) => {
+    if (!summary) {
+      activeResultId.value = null;
+      return;
+    }
+    const first = summary.checks[0] ?? summary.views[0] ?? null;
+    activeResultId.value = first?.id ?? null;
+  }
+);
+
+function basename(filePath: string): string {
+  return filePath.split(/[/\\]/).pop() || filePath;
+}
+
+async function handlePickSql() {
+  const picked = await window.bsiApi.pickSqlFile();
+  if (picked) workspace.setSqlPath(picked);
+}
+
+async function handlePickDataFiles() {
+  const picked = await window.bsiApi.pickDataFiles();
+  if (picked.length > 0) workspace.addDataFiles(picked);
+}
+
+function handleDrop(event: DragEvent) {
+  isDragging.value = false;
+  const files = event.dataTransfer?.files;
+  if (!files || files.length === 0) return;
+
+  const dataPaths: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const fullPath = window.bsiApi.getPathForFile(f);
+    if (!fullPath) continue;
+    if (fullPath.toLowerCase().endsWith('.sql')) {
+      workspace.setSqlPath(fullPath);
+    } else if (/\.(csv|xlsx|xls)$/i.test(fullPath)) {
+      dataPaths.push(fullPath);
+    }
+  }
+  if (dataPaths.length > 0) {
+    workspace.addDataFiles(dataPaths);
+  }
+}
+</script>
+
+<template>
+  <div class="flex h-full flex-col gap-3 overflow-hidden p-4">
+    <!-- Top Compact Import Dropzone & Controls -->
+    <section
+      class="shrink-0 rounded-xl border transition-colors"
+      :class="
+        isDragging
+          ? 'border-sky-400 bg-sky-500/10'
+          : 'border-slate-800 bg-slate-900/75'
+      "
+      @dragover.prevent="isDragging = true"
+      @dragleave.prevent="isDragging = false"
+      @drop.prevent="handleDrop"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 px-4 py-2.5">
+        <div class="flex items-center gap-2">
+          <UploadCloud class="h-4 w-4 text-sky-400" />
+          <span class="text-xs font-semibold text-slate-100">
+            离线数据导入工作区（拖拽 CSV / Excel 网管表 + 1 个 .sql 场景模板至此）
+          </span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+            :disabled="workspace.isBusy"
+            @click="workspace.loadExampleBundleAndPreflight()"
+          >
+            <Sparkles class="h-3.5 w-3.5" />
+            <span>加载内置 4G/5G 演示样例</span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
+            @click="handlePickSql"
+          >
+            <FileCode2 class="h-3.5 w-3.5 text-sky-400" />
+            <span>选择 .sql 模板</span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
+            @click="handlePickDataFiles"
+          >
+            <FolderOpen class="h-3.5 w-3.5 text-amber-400" />
+            <span>添加 CSV / Excel</span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md px-3.5 py-1 text-xs font-semibold transition-colors cursor-pointer"
+            :class="
+              workspace.sqlPath && workspace.dataFilePaths.length > 0 && !workspace.isBusy
+                ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+            "
+            :disabled="!workspace.sqlPath || workspace.dataFilePaths.length === 0 || workspace.isBusy"
+            @click="workspace.runPreflight()"
+          >
+            <Play class="h-3.5 w-3.5" />
+            <span>预检映射并构建</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Staged Files Strip -->
+      <div class="grid grid-cols-1 gap-3 px-4 py-2.5 lg:grid-cols-12">
+        <!-- SQL Template Slot -->
+        <div class="lg:col-span-4 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+          <FileCode2 class="h-4 w-4 shrink-0 text-sky-400" />
+          <div class="min-w-0 flex-1">
+            <div class="text-[10px] uppercase tracking-wider text-slate-500">SQL 场景核查模板</div>
+            <div
+              v-if="workspace.sqlPath"
+              class="truncate text-xs font-medium text-sky-300"
+              :title="workspace.sqlPath"
+            >
+              {{ basename(workspace.sqlPath) }}
+            </div>
+            <div v-else class="text-xs text-slate-500">尚未选择 .sql 模板</div>
+          </div>
+          <button
+            v-if="workspace.sqlPath"
+            type="button"
+            class="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 cursor-pointer"
+            @click="workspace.setSqlPath(null)"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <!-- Data Files Slot -->
+        <div class="lg:col-span-8 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+          <span class="text-[10px] uppercase tracking-wider text-slate-500 mr-1">
+            数据表 ({{ workspace.dataFilePaths.length }}):
+          </span>
+          <span v-if="workspace.dataFilePaths.length === 0" class="text-xs text-slate-500">
+            请拖入或选择多张网管导出 CSV / Excel 文件
+          </span>
+          <span
+            v-for="fp in workspace.dataFilePaths"
+            :key="fp"
+            class="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-200"
+            :title="fp"
+          >
+            <FileSpreadsheet class="h-3 w-3 text-emerald-400" />
+            <span class="max-w-44 truncate">{{ basename(fp) }}</span>
+            <button
+              type="button"
+              class="text-slate-400 hover:text-rose-300 cursor-pointer"
+              @click="workspace.removeDataFile(fp)"
+            >
+              <X class="h-3 w-3" />
+            </button>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Build Warnings -->
+    <div
+      v-if="workspace.buildSummary && workspace.buildSummary.warnings.length > 0"
+      class="shrink-0 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
+    >
+      <div class="flex items-center gap-1.5 font-semibold">
+        <AlertTriangle class="h-3.5 w-3.5 text-amber-400" />
+        <span>契约视图提示</span>
+      </div>
+      <ul class="mt-1 list-disc pl-5 space-y-0.5 text-[11px]">
+        <li v-for="(w, idx) in workspace.buildSummary.warnings" :key="idx">{{ w }}</li>
+      </ul>
+    </div>
+
+    <!-- Built Results Workspace -->
+    <template v-if="workspace.buildSummary">
+      <!-- KPI Summary Bar (Pure Static Metrics) -->
+      <div class="grid shrink-0 grid-cols-2 gap-2.5 lg:grid-cols-5">
+        <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
+          <div class="text-[11px] text-slate-400">已加载网元数 (静态)</div>
+          <div class="mt-1 flex items-baseline justify-between">
+            <span class="text-lg font-bold text-slate-100 tabular-nums">
+              {{ workspace.buildSummary.neCount }}
+            </span>
+            <button
+              type="button"
+              class="text-[11px] font-medium text-sky-400 hover:text-sky-300 cursor-pointer"
+              @click="workspace.setActiveTab('ne-list')"
+            >
+              查看网元列表 →
+            </button>
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
+          <div class="text-[11px] text-slate-400">内存入库源表</div>
+          <div class="mt-1 flex items-baseline gap-2">
+            <span class="text-lg font-bold text-slate-100 tabular-nums">
+              {{ workspace.buildSummary.loadedTables.length }}
+            </span>
+            <span class="text-[11px] text-slate-400 tabular-nums">
+              ({{
+                workspace.buildSummary.loadedTables.reduce((s, t) => s + t.rowCount, 0)
+              }}
+              行)
+            </span>
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
+          <div class="text-[11px] text-slate-400">ERROR 级核查异常</div>
+          <div class="mt-1 flex items-baseline gap-2">
+            <span
+              class="text-lg font-bold tabular-nums"
+              :class="workspace.errorCheckCount > 0 ? 'text-rose-400' : 'text-emerald-400'"
+            >
+              {{ workspace.errorCheckCount }}
+            </span>
+            <span class="text-[11px] text-slate-400">条</span>
+          </div>
+        </div>
+
+        <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
+          <div class="text-[11px] text-slate-400">全部核查命中 / 统计视图</div>
+          <div class="mt-1 flex items-baseline gap-2 tabular-nums">
+            <span class="text-lg font-bold text-amber-300">{{ workspace.totalCheckIssues }}</span>
+            <span class="text-[11px] text-slate-400">
+              / {{ workspace.buildSummary.views.length }} 视图
+            </span>
+          </div>
+        </div>
+
+        <div class="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <span>构建耗时 (纯内存)</span>
+            <span class="tabular-nums text-emerald-400">{{ workspace.buildSummary.durationMs }} ms</span>
+          </div>
+          <button
+            type="button"
+            class="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/30 cursor-pointer"
+            @click="workspace.exportExcel()"
+          >
+            <Download class="h-3.5 w-3.5" />
+            <span>一键导出全部 Excel 报表</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Check & View Sub-Tabs + Data Table -->
+      <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+        <div class="flex shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            v-for="ds in allDatasets"
+            :key="ds.id"
+            type="button"
+            class="flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer"
+            :class="
+              activeDataset?.id === ds.id
+                ? 'border-sky-500/60 bg-sky-500/15 text-sky-200'
+                : 'border-slate-800 bg-slate-900/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+            "
+            @click="activeResultId = ds.id"
+          >
+            <AlertCircle
+              v-if="ds.kind === 'check' && ds.level === 'ERROR'"
+              class="h-3.5 w-3.5 text-rose-400"
+            />
+            <AlertTriangle
+              v-else-if="ds.kind === 'check' && ds.level === 'WARN'"
+              class="h-3.5 w-3.5 text-amber-400"
+            />
+            <CheckCircle2
+              v-else-if="ds.kind === 'check'"
+              class="h-3.5 w-3.5 text-sky-400"
+            />
+            <Table2 v-else class="h-3.5 w-3.5 text-indigo-400" />
+            <span>{{ ds.title }}</span>
+            <span
+              class="rounded px-1.5 py-0.2 text-[10px] tabular-nums"
+              :class="
+                ds.kind === 'check' && ds.rowCount > 0 && ds.level === 'ERROR'
+                  ? 'bg-rose-500/25 text-rose-200'
+                  : ds.kind === 'check' && ds.rowCount > 0 && ds.level === 'WARN'
+                    ? 'bg-amber-500/25 text-amber-200'
+                    : 'bg-slate-800 text-slate-300'
+              "
+            >
+              {{ ds.rowCount }}
+            </span>
+          </button>
+        </div>
+
+        <div class="min-h-0 flex-1">
+          <ResultTablePanel
+            v-if="activeDataset"
+            :dataset="activeDataset"
+            @export-single="(id) => workspace.exportExcel([id])"
+          />
+        </div>
+      </div>
+    </template>
+
+    <!-- Empty Welcome State -->
+    <div
+      v-else
+      class="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/35 p-8 text-center"
+    >
+      <div
+        class="flex h-14 w-14 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10 text-sky-400"
+      >
+        <UploadCloud class="h-7 w-7" />
+      </div>
+      <h2 class="mt-4 text-base font-semibold text-slate-100">
+        准备开始离线基站静态核查与级联拓扑分析
+      </h2>
+      <p class="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-400">
+        将多张 4G/5G 网管导出的 CSV / Excel 数据表与开发者编写的 <code>.sql</code>
+        场景模板拖入上方区域，系统将在隔离的 <code>utilityProcess</code> 内存 DuckDB (<code>:memory:</code>)
+        中自动完成编码探测、表头识别、静态容量核算、规则核查与拓扑视图构建。
+      </p>
+      <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          class="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
+          @click="workspace.loadExampleBundleAndPreflight()"
+        >
+          <Sparkles class="h-4 w-4" />
+          <span>一键体验内置 4G/5G 共模基站演示样例</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Preflight Modal -->
+    <PreflightModal
+      :open="workspace.preflightModalOpen"
+      :preflight="workspace.preflightResult"
+      :busy="workspace.isBusy"
+      @close="workspace.preflightModalOpen = false"
+      @confirm="(mappings) => workspace.confirmAndBuild(mappings)"
+    />
+  </div>
+</template>

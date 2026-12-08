@@ -1,0 +1,80 @@
+@import "tailwindcss";
+@import "@vue-flow/core/dist/style.css";
+@import "@vue-flow/core/dist/theme-default.css";
+@import "@vue-flow/controls/dist/style.css";
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0f172a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Vue Flow dark engineering theme overrides */
+.vue-flow {
+  background: #020617;
+}
+
+.vue-flow__controls {
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(51, 65, 85, 0.9);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.vue-flow__controls-button {
+  background: transparent;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+  fill: #cbd5e1;
+  color: #cbd5e1;
+}
+
+.vue-flow__controls-button:hover {
+  background: rgba(51, 65, 85, 0.7);
+  fill: #f8fafc;
+}
+
+.vue-flow__handle {
+  border-radius: 9999px;
+}
+
+@keyframes dash-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.compute-link-dash {
+  stroke-dasharray: 7 5;
+  animation: dash-flow 1.4s linear infinite;
+}
