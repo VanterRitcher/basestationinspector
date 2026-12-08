@@ -24,6 +24,7 @@ const emit = defineEmits<{
 interface EditableRow {
   table: string;
   candidateId: string; // '' means unmapped
+  candidateIds: string[]; // supports multi-file same-sheet merge
   headerRowIndex: number;
 }
 
@@ -38,12 +39,27 @@ watch(
       formRows[m.directive.table] = {
         table: m.directive.table,
         candidateId: m.matchedCandidateId ?? '',
+        candidateIds:
+          m.matchedCandidateIds && m.matchedCandidateIds.length > 0
+            ? [...m.matchedCandidateIds]
+            : m.matchedCandidateId
+              ? [m.matchedCandidateId]
+              : [],
         headerRowIndex: m.headerRowIndex,
       };
     }
   },
   { immediate: true }
 );
+
+const ignoredSheetCount = computed(() => {
+  if (!props.preflight) return 0;
+  const usedIds = new Set<string>();
+  for (const row of Object.values(formRows)) {
+    for (const cid of row.candidateIds) usedIds.add(cid);
+  }
+  return Math.max(0, props.preflight.candidates.length - usedIds.size);
+});
 
 const candidateMap = computed(() => {
   const map = new Map<string, SheetCandidate>();
@@ -78,6 +94,7 @@ function onCandidateChange(table: string, newCandidateId: string) {
   const row = formRows[table];
   if (!row) return;
   row.candidateId = newCandidateId;
+  row.candidateIds = newCandidateId ? [newCandidateId] : [];
   const cand = candidateMap.value.get(newCandidateId);
   if (cand) {
     row.headerRowIndex = cand.headerRowIndex;
@@ -99,9 +116,15 @@ function handleConfirm() {
   if (!props.preflight || !canConfirm.value) return;
   const confirmed: ConfirmedSourceMapping[] = props.preflight.mappings.map((m) => {
     const row = formRows[m.directive.table];
+    const ids = row?.candidateIds?.length
+      ? row.candidateIds
+      : row?.candidateId
+        ? [row.candidateId]
+        : [];
     return {
       table: m.directive.table,
-      candidateId: row?.candidateId ? row.candidateId : null,
+      candidateId: ids[0] ?? null,
+      candidateIds: ids,
       headerRowIndex: row?.headerRowIndex ?? 0,
     };
   });
@@ -124,11 +147,14 @@ function handleConfirm() {
             数据源映射预检确认 · {{ preflight.template.templateName }}
           </h2>
           <p class="mt-0.5 text-xs text-slate-400">
-            已解析 {{ preflight.template.sources.length }} 张源表声明、{{
+            已解析 {{ preflight.template.sources.length }} 张所需工作表声明、{{
               preflight.template.checksCount
             }}
             条核查规则、{{ preflight.template.viewsCount }} 个统计视图；扫描到
-            {{ preflight.candidates.length }} 个文件/Sheet 候选。请确认映射及表头行后构建内存库。
+            {{ preflight.candidates.length }} 个工作表候选
+            <span v-if="ignoredSheetCount > 0" class="text-sky-300">
+              （已自动忽略 {{ ignoredSheetCount }} 个模板无需处理的无关工作表）
+            </span>
           </p>
         </div>
         <button
@@ -209,8 +235,23 @@ function handleConfirm() {
               </div>
 
               <div class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400">
-                <span>
+                <span v-if="m.directive.sheet">
+                  工作表索引:
+                  <code class="rounded bg-indigo-500/15 px-1.5 py-0.2 text-indigo-300">
+                    {{ m.directive.sheet }}
+                  </code>
+                </span>
+                <span v-else-if="m.directive.sheetRegex">
+                  工作表正则: <code class="text-indigo-300">{{ m.directive.sheetRegex }}</code>
+                </span>
+                <span v-else-if="m.directive.fileRegex">
                   正则: <code class="text-slate-300">{{ m.directive.fileRegex }}</code>
+                </span>
+                <span
+                  v-if="(formRows[m.directive.table]?.candidateIds.length ?? 0) > 1"
+                  class="rounded bg-emerald-500/15 px-1.5 py-0.2 text-emerald-300 font-medium"
+                >
+                  已自动合并 {{ formRows[m.directive.table].candidateIds.length }} 个同名工作表
                 </span>
                 <span v-if="m.directive.mustCols.length > 0">
                   必需列: <span class="text-slate-300">{{ m.directive.mustCols.join(', ') }}</span>

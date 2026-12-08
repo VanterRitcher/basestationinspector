@@ -91,12 +91,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function loadExampleBundleAndPreflight() {
+  async function loadExampleBundleAndPreflight(bundleId: 'itbbu' | 'legacy' = 'itbbu') {
     clearError();
     isBusy.value = true;
-    busyText.value = '正在加载内置 4G/5G 共模基站演示样例并执行预检...';
+    busyText.value =
+      bundleId === 'itbbu'
+        ? '正在加载 itbbu信息核查 演示样例并按工作表名索引预检...'
+        : '正在加载内置 4G/5G 共模基站演示样例并执行预检...';
     try {
-      const bundle = await window.bsiApi.getExampleBundle();
+      const bundle = await window.bsiApi.getExampleBundle(bundleId);
       sqlPath.value = bundle.sqlPath;
       dataFilePaths.value = bundle.dataFilePaths;
       const result = await window.bsiApi.preflight({

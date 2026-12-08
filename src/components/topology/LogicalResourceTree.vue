@@ -10,7 +10,7 @@ import {
   Search,
   Sparkles,
 } from 'lucide-vue-next';
-import type { NeTopologyPayload, UiCell } from '@shared/types';
+import type { NeTopologyPayload, UiBoard, UiCell, UiPool } from '@shared/types';
 import { useTopologyStore } from '@/stores/topology';
 
 const props = defineProps<{
@@ -23,12 +23,21 @@ const ui = computed(() => topoStore.ensureUi(props.neId));
 const highlights = computed(() => topoStore.getHighlights(props.neId));
 
 const search = ref('');
+const selectedTech = ref<string>('ALL');
 const collapsedSuperCells = ref<Set<string>>(new Set());
 
 const boardLabelMap = computed(() => {
   const m = new Map<string, string>();
   for (const b of props.topology.boards) {
     m.set(b.board_id, b.slot_label || b.board_id);
+  }
+  return m;
+});
+
+const boardById = computed(() => {
+  const m = new Map<string, UiBoard>();
+  for (const b of props.topology.boards) {
+    m.set(b.board_id, b);
   }
   return m;
 });
@@ -41,6 +50,16 @@ const rfLabelMap = computed(() => {
   return m;
 });
 
+// Dynamically discover available RATs (e.g. NR, FDD-LTE, NB-IoT)
+const availableTechs = computed(() => {
+  const set = new Set<string>();
+  for (const c of props.topology.cells) {
+    const t = String(c.ext['制式'] ?? '').trim();
+    if (t) set.add(t);
+  }
+  return Array.from(set);
+});
+
 interface SuperCellGroup {
   superCellId: string;
   superCellName: string;
@@ -49,14 +68,22 @@ interface SuperCellGroup {
 
 const filteredCells = computed(() => {
   const q = search.value.trim().toLowerCase();
-  if (!q) return props.topology.cells;
   return props.topology.cells.filter((c) => {
+    if (selectedTech.value !== 'ALL') {
+      const t = String(c.ext['制式'] ?? '').trim();
+      if (t !== selectedTech.value) return false;
+    }
+    if (!q) return true;
     return (
       c.cell_id.toLowerCase().includes(q) ||
       c.cell_name.toLowerCase().includes(q) ||
       (c.super_cell_name ?? '').toLowerCase().includes(q) ||
       c.ref_board_id.toLowerCase().includes(q) ||
-      c.phy_board_id.toLowerCase().includes(q)
+      c.phy_board_id.toLowerCase().includes(q) ||
+      String(c.ext['基带资源(bp_key)'] ?? '').toLowerCase().includes(q) ||
+      String(c.ext['引用槽位(bp_slot)'] ?? '').toLowerCase().includes(q) ||
+      String(c.ext['频段'] ?? '').toLowerCase().includes(q) ||
+      String(c.ext['PLMN'] ?? '').toLowerCase().includes(q)
     );
   });
 });
@@ -76,7 +103,6 @@ const superCellGroups = computed<SuperCellGroup[]>(() => {
     }
     group.cells.push(c);
   }
-  // Sort PRIMARY before SECONDARY inside each SuperCell
   for (const g of map.values()) {
     g.cells.sort((a, b) => {
       if (a.super_role === 'PRIMARY' && b.super_role !== 'PRIMARY') return -1;
@@ -91,9 +117,24 @@ const standaloneCells = computed(() =>
   filteredCells.value.filter((c) => !c.super_cell_id)
 );
 
+function getPoolMemberBoards(pool: UiPool): UiBoard[] {
+  const extIds = pool.ext['member_board_ids'];
+  if (Array.isArray(extIds) && extIds.length > 0) {
+    return extIds
+      .map((id) => boardById.value.get(String(id)))
+      .filter((b): b is UiBoard => Boolean(b));
+  }
+  return props.topology.boards.filter((b) => b.pool_id === pool.pool_id);
+}
+
 const standaloneBoards = computed(() => {
-  const poolIds = new Set(props.topology.pools.map((p) => p.pool_id));
-  return props.topology.boards.filter((b) => !b.pool_id || !poolIds.has(b.pool_id));
+  const coveredBoardIds = new Set<string>();
+  for (const p of props.topology.pools) {
+    for (const b of getPoolMemberBoards(p)) {
+      coveredBoardIds.add(b.board_id);
+    }
+  }
+  return props.topology.boards.filter((b) => !coveredBoardIds.has(b.board_id));
 });
 
 function toggleSuperCollapse(superId: string) {
@@ -109,8 +150,40 @@ function formatRfTag(cell: UiCell): string {
     const info = rfLabelMap.value.get(cell.rf_ids[0]);
     return info ? info.label : cell.rf_ids[0];
   }
-  const firstType = rfLabelMap.value.get(cell.rf_ids[0])?.type || 'pRRU';
+  const firstType = rfLabelMap.value.get(cell.rf_ids[0])?.type || 'RRU';
   return `${firstType === 'PRRU' ? 'pRRU' : firstType} ×${cell.rf_ids.length} 合并`;
+}
+
+function formatBpTag(cell: UiCell): string {
+  const bpKey = String(cell.ext['基带资源(bp_key)'] ?? '').trim();
+  const bpSlot = String(cell.ext['引用槽位(bp_slot)'] ?? '').trim();
+  if (bpKey && bpSlot) return `${bpKey} (槽${bpSlot})`;
+  if (bpKey) return bpKey;
+  return boardSlot(cell.ref_board_id);
+}
+
+function formatPlmns(cell: UiCell): string[] {
+  const raw = String(cell.ext['PLMN'] ?? '').trim();
+  if (!raw) return [];
+  return raw
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((item) => {
+      const mcc = item.match(/MCC\s*=\s*(\d+)/i)?.[1];
+      const mnc = item.match(/MNC\s*=\s*(\d+)/i)?.[1];
+      return mcc && mnc ? `${mcc}-${mnc}` : item;
+    });
+}
+
+function techBadgeClass(tech: string): string {
+  const u = tech.toUpperCase();
+  if (u.includes('NR') || u.includes('5G')) return 'bg-sky-500/20 text-sky-300 border-sky-500/35';
+  if (u.includes('FDD') || u.includes('4G') || u.includes('LTE')) {
+    return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/35';
+  }
+  if (u.includes('NB')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35';
+  return 'bg-slate-800 text-slate-300 border-slate-700';
 }
 
 function boardSlot(boardId: string): string {
@@ -146,7 +219,7 @@ function isCellHighlighted(cellId: string): boolean {
         @click="topoStore.setLeftTab(neId, 'cells')"
       >
         <Radio class="h-3.5 w-3.5" />
-        <span>小区与超级小区</span>
+        <span>小区与载波</span>
         <span class="rounded bg-slate-700/80 px-1 text-[10px] tabular-nums text-slate-300">
           {{ topology.cells.length }}
         </span>
@@ -169,9 +242,9 @@ function isCellHighlighted(cellId: string): boolean {
       </button>
     </div>
 
-    <!-- TAB 1: Cells & SuperCells -->
+    <!-- TAB 1: Cells, Carriers & SuperCells -->
     <template v-if="ui.leftTab === 'cells'">
-      <div class="shrink-0 border-b border-slate-800/80 p-2.5">
+      <div class="shrink-0 space-y-2 border-b border-slate-800/80 p-2.5">
         <div class="relative">
           <Search
             class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
@@ -179,9 +252,39 @@ function isCellHighlighted(cellId: string): boolean {
           <input
             v-model="search"
             type="text"
-            placeholder="过滤小区名、超级小区、槽位..."
+            placeholder="过滤小区、载波、bp_key、槽位、PLMN..."
             class="w-full rounded-md border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
           />
+        </div>
+
+        <!-- Multi-RAT Filter Pills (NR / FDD-LTE / NB-IoT) -->
+        <div v-if="availableTechs.length > 1" class="flex flex-wrap gap-1">
+          <button
+            type="button"
+            class="rounded border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer"
+            :class="
+              selectedTech === 'ALL'
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+            "
+            @click="selectedTech = 'ALL'"
+          >
+            全部 ({{ topology.cells.length }})
+          </button>
+          <button
+            v-for="tech in availableTechs"
+            :key="tech"
+            type="button"
+            class="rounded border px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer"
+            :class="
+              selectedTech === tech
+                ? 'border-sky-400 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+            "
+            @click="selectedTech = tech"
+          >
+            {{ tech }}
+          </button>
         </div>
       </div>
 
@@ -189,7 +292,7 @@ function isCellHighlighted(cellId: string): boolean {
         <!-- SuperCell 2-Level Trees -->
         <div v-if="superCellGroups.length > 0" class="space-y-2">
           <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
-            超级小区组 ({{ superCellGroups.length }})
+            多载波超级小区 ({{ superCellGroups.length }})
           </div>
 
           <div
@@ -220,16 +323,16 @@ function isCellHighlighted(cellId: string): boolean {
                   <ChevronDown v-else class="h-3.5 w-3.5" />
                 </button>
                 <Sparkles class="h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span class="truncate text-xs font-semibold text-amber-200">
+                <span class="truncate text-xs font-semibold text-amber-200" :title="group.superCellName">
                   {{ group.superCellName }}
                 </span>
               </div>
               <span class="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 tabular-nums">
-                {{ group.cells.length }} 小区
+                {{ group.cells.length }} 载波
               </span>
             </div>
 
-            <!-- SuperCell Member Cells -->
+            <!-- SuperCell Member Carriers -->
             <div
               v-if="!collapsedSuperCells.has(group.superCellId)"
               class="divide-y divide-slate-800/70 border-t border-slate-800/80 pl-3"
@@ -248,7 +351,7 @@ function isCellHighlighted(cellId: string): boolean {
                 @click="topoStore.selectEntity(neId, { kind: 'cell', id: cell.cell_id })"
               >
                 <div class="flex items-center justify-between gap-1.5">
-                  <div class="flex min-w-0 items-center gap-1.5">
+                  <div class="flex min-w-0 items-center gap-1">
                     <span
                       v-if="cell.super_role === 'PRIMARY'"
                       class="shrink-0 rounded bg-amber-400 px-1 py-0.2 text-[9px] font-extrabold text-slate-950"
@@ -261,6 +364,13 @@ function isCellHighlighted(cellId: string): boolean {
                     >
                       [辅]
                     </span>
+                    <span
+                      v-if="cell.ext['制式']"
+                      class="shrink-0 rounded border px-1 py-0.2 text-[9px] font-semibold"
+                      :class="techBadgeClass(String(cell.ext['制式']))"
+                    >
+                      {{ cell.ext['制式'] }}
+                    </span>
                     <span class="truncate text-xs font-medium text-slate-100" :title="cell.cell_name">
                       {{ cell.cell_name }}
                     </span>
@@ -272,8 +382,11 @@ function isCellHighlighted(cellId: string): boolean {
 
                 <!-- Compact Tags -->
                 <div class="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+                  <span v-if="cell.ext['频段']" class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-slate-300">
+                    {{ cell.ext['频段'] }}{{ cell.ext['频点'] ? ` · ${cell.ext['频点']}` : '' }}
+                  </span>
                   <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
-                    基带: {{ boardSlot(cell.ref_board_id) }}
+                    基带: {{ formatBpTag(cell) }}
                   </span>
                   <span
                     class="rounded px-1.5 py-0.5"
@@ -296,16 +409,23 @@ function isCellHighlighted(cellId: string): boolean {
                   >
                     {{ formatRfTag(cell) }}
                   </span>
+                  <span
+                    v-for="plmn in formatPlmns(cell)"
+                    :key="plmn"
+                    class="rounded bg-slate-800/70 border border-slate-700/80 px-1 py-0.5 font-mono text-[9px] text-slate-400"
+                  >
+                    {{ plmn }}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Standalone Cells -->
+        <!-- Standalone Cells / Carriers -->
         <div class="space-y-1.5">
           <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            独立逻辑小区 ({{ standaloneCells.length }})
+            单载波逻辑小区 ({{ standaloneCells.length }})
           </div>
 
           <div
@@ -322,17 +442,29 @@ function isCellHighlighted(cellId: string): boolean {
             @click="topoStore.selectEntity(neId, { kind: 'cell', id: cell.cell_id })"
           >
             <div class="flex items-center justify-between gap-1.5">
-              <span class="truncate text-xs font-medium text-slate-100" :title="cell.cell_name">
-                {{ cell.cell_name }}
-              </span>
+              <div class="flex min-w-0 items-center gap-1.5">
+                <span
+                  v-if="cell.ext['制式']"
+                  class="shrink-0 rounded border px-1 py-0.2 text-[9px] font-semibold"
+                  :class="techBadgeClass(String(cell.ext['制式']))"
+                >
+                  {{ cell.ext['制式'] }}
+                </span>
+                <span class="truncate text-xs font-medium text-slate-100" :title="cell.cell_name">
+                  {{ cell.cell_name }}
+                </span>
+              </div>
               <span class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-mono text-sky-300 tabular-nums">
                 {{ cell.configured_bandwidth }}
               </span>
             </div>
 
             <div class="mt-1.5 flex flex-wrap gap-1 text-[10px]">
+              <span v-if="cell.ext['频段']" class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-slate-300">
+                {{ cell.ext['频段'] }}{{ cell.ext['频点'] ? ` · ${cell.ext['频点']}` : '' }}
+              </span>
               <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
-                基带: {{ boardSlot(cell.ref_board_id) }}
+                基带: {{ formatBpTag(cell) }}
               </span>
               <span
                 class="rounded px-1.5 py-0.5"
@@ -355,6 +487,13 @@ function isCellHighlighted(cellId: string): boolean {
               >
                 {{ formatRfTag(cell) }}
               </span>
+              <span
+                v-for="plmn in formatPlmns(cell)"
+                :key="plmn"
+                class="rounded bg-slate-800/70 border border-slate-700/80 px-1 py-0.5 font-mono text-[9px] text-slate-400"
+              >
+                {{ plmn }}
+              </span>
             </div>
           </div>
 
@@ -362,16 +501,36 @@ function isCellHighlighted(cellId: string): boolean {
             v-if="superCellGroups.length === 0 && standaloneCells.length === 0"
             class="py-8 text-center text-xs text-slate-500"
           >
-            未找到匹配的逻辑小区
+            未找到匹配的逻辑小区或载波
           </div>
         </div>
       </div>
     </template>
 
-    <!-- TAB 2: Baseband Pools & Board Static Capacity -->
+    <!-- TAB 2: Baseband Pools / BpPoolFunction & Boards Static Capacity -->
     <template v-else>
       <div class="flex-1 overflow-y-auto p-2.5 space-y-3">
-        <!-- Pools -->
+        <!-- SectorFunction Summary Banner (if present in ne_ext) -->
+        <div
+          v-if="topology.ne_ext['扇区数']"
+          class="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px]"
+        >
+          <div class="flex items-center justify-between text-slate-300">
+            <span class="font-semibold">扇区配置 (SectorFunction)</span>
+            <span class="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+              {{ topology.ne_ext['扇区数'] }} 个
+            </span>
+          </div>
+          <div
+            v-if="topology.ne_ext['扇区对象列表']"
+            class="mt-1 truncate text-[10px] font-mono text-slate-400"
+            :title="String(topology.ne_ext['扇区对象列表'])"
+          >
+            {{ topology.ne_ext['扇区对象列表'] }}
+          </div>
+        </div>
+
+        <!-- All BpPoolFunction Resources (Multi-Board Pools & Single-Board Resources) -->
         <div
           v-for="pool in topology.pools"
           :key="pool.pool_id"
@@ -386,7 +545,9 @@ function isCellHighlighted(cellId: string): boolean {
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-1.5 min-w-0">
               <Layers class="h-3.5 w-3.5 shrink-0 text-sky-400" />
-              <span class="truncate text-xs font-semibold text-slate-100">{{ pool.pool_name }}</span>
+              <span class="truncate text-xs font-semibold text-slate-100" :title="pool.pool_name">
+                {{ pool.pool_name }}
+              </span>
             </div>
             <span
               class="shrink-0 text-[11px] font-semibold tabular-nums"
@@ -410,10 +571,10 @@ function isCellHighlighted(cellId: string): boolean {
             />
           </div>
 
-          <!-- Member Boards inside Pool -->
+          <!-- Member Boards inside this BpPoolFunction -->
           <div class="mt-2.5 space-y-1.5">
             <div
-              v-for="board in topology.boards.filter((b) => b.pool_id === pool.pool_id)"
+              v-for="board in getPoolMemberBoards(pool)"
               :key="board.board_id"
               class="flex items-center justify-between rounded border px-2 py-1.5 text-[11px] cursor-pointer"
               :class="
@@ -426,7 +587,7 @@ function isCellHighlighted(cellId: string): boolean {
               <div class="flex items-center gap-1.5 min-w-0">
                 <Cpu class="h-3 w-3 text-slate-400 shrink-0" />
                 <span class="truncate font-medium text-slate-200">{{ board.slot_label }}</span>
-                <span class="text-[10px] text-slate-500">{{ board.board_model }}</span>
+                <span class="text-[10px] font-mono text-slate-500">{{ board.board_model }}</span>
               </div>
               <div class="flex items-center gap-1.5 shrink-0 tabular-nums">
                 <AlertTriangle
@@ -443,10 +604,10 @@ function isCellHighlighted(cellId: string): boolean {
           </div>
         </div>
 
-        <!-- Standalone Boards -->
+        <!-- Standalone Boards not in any BpPoolFunction -->
         <div v-if="standaloneBoards.length > 0" class="space-y-1.5">
           <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            独立基带板 ({{ standaloneBoards.length }})
+            未归属基带资源单板 ({{ standaloneBoards.length }})
           </div>
           <div
             v-for="board in standaloneBoards"

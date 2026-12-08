@@ -53,7 +53,7 @@ export interface BsiRendererApi {
   getPathForFile(file: File): string;
   pickDataFiles(): Promise<string[]>;
   pickSqlFile(): Promise<string | null>;
-  getExampleBundle(): Promise<ExampleBundleInfo>;
+  getExampleBundle(bundleId?: 'itbbu' | 'legacy'): Promise<ExampleBundleInfo>;
   preflight(params: { sqlPath: string; dataFilePaths: string[] }): Promise<PreflightResult>;
   executeBuild(params: {
     sqlPath: string;

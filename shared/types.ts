@@ -7,6 +7,8 @@ export type CheckLevel = 'ERROR' | 'WARN' | 'INFO';
 
 export interface SourceDirective {
   table: string;
+  sheet?: string;
+  sheetRegex?: string;
   fileRegex: string;
   mustCols: string[];
   optional: boolean;
@@ -65,6 +67,7 @@ export interface SheetCandidate {
 export interface SourceMatchItem {
   directive: SourceDirective;
   matchedCandidateId: string | null;
+  matchedCandidateIds: string[];
   headerRowIndex: number; // 0-based, customizable in modal
   matchScore: number;
   missingCols: string[];
@@ -87,7 +90,9 @@ export interface PreflightResult {
 export interface ConfirmedSourceMapping {
   table: string;
   candidateId: string | null; // null => optional fallback empty table
+  candidateIds?: string[]; // supports merging same-name sheets across multiple files
   headerRowIndex?: number;
+  headerRowByCandidate?: Record<string, number>;
 }
 
 // --- Execution & Query Results ---
@@ -283,6 +288,8 @@ export interface ExportResult {
 // --- Built-in Examples ---
 
 export interface ExampleBundleInfo {
+  bundleId: 'itbbu' | 'legacy';
+  label: string;
   sqlPath: string;
   dataFilePaths: string[];
 }

@@ -13,7 +13,8 @@
     "release": "npm run build && electron-builder --config electron-builder.yml --win --publish never",
     "start": "npm run build && electron .",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
-    "test:engine": "tsx tests/engine.test.ts"
+    "test:engine": "tsx tests/engine.test.ts",
+    "test:itbbu": "tsx tests/itbbu.test.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",

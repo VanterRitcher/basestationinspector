@@ -36,16 +36,20 @@ interface InspectorViewModel {
   traces: TraceItem[];
 }
 
+const INTERNAL_EXT_KEYS = new Set(['ref_board_ids', 'member_board_ids']);
+
 function extToRows(ext: Record<string, unknown>): Array<{ key: string; value: string }> {
-  return Object.entries(ext).map(([k, v]) => ({
-    key: k,
-    value:
-      v === null || v === undefined
-        ? '—'
-        : typeof v === 'object'
-          ? JSON.stringify(v)
-          : String(v),
-  }));
+  return Object.entries(ext)
+    .filter(([k]) => !INTERNAL_EXT_KEYS.has(k))
+    .map(([k, v]) => ({
+      key: k,
+      value:
+        v === null || v === undefined
+          ? '—'
+          : typeof v === 'object'
+            ? JSON.stringify(v)
+            : String(v),
+    }));
 }
 
 const model = computed<InspectorViewModel>(() => {
@@ -88,7 +92,13 @@ const model = computed<InspectorViewModel>(() => {
   if (sel.kind === 'pool') {
     const pool = data.pools.find((p) => p.pool_id === sel.id);
     if (pool) {
-      const members = data.boards.filter((b) => b.pool_id === pool.pool_id);
+      const extIds = Array.isArray(pool.ext['member_board_ids'])
+        ? (pool.ext['member_board_ids'] as unknown[]).map(String)
+        : [];
+      const members =
+        extIds.length > 0
+          ? data.boards.filter((b) => extIds.includes(b.board_id))
+          : data.boards.filter((b) => b.pool_id === pool.pool_id);
       return {
         badge: '基带池',
         title: pool.pool_name,
@@ -246,9 +256,11 @@ const model = computed<InspectorViewModel>(() => {
     if (cell) {
       const refBoard = data.boards.find((b) => b.board_id === cell.ref_board_id);
       const phyBoard = data.boards.find((b) => b.board_id === cell.phy_board_id);
-      const refPool = cell.ref_pool_id
-        ? data.pools.find((p) => p.pool_id === cell.ref_pool_id)
-        : null;
+      const bpKey = String(cell.ext['基带资源(bp_key)'] ?? '');
+      const refPool =
+        (cell.ref_pool_id && data.pools.find((p) => p.pool_id === cell.ref_pool_id)) ||
+        (bpKey && data.pools.find((p) => p.pool_id === bpKey)) ||
+        null;
 
       const caps: CapacityBar[] = [];
       if (refBoard) {

@@ -69,19 +69,33 @@ export function registerIpcHandlers(
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
-  ipcMain.handle(IPC_CHANNELS.GET_EXAMPLE_BUNDLE, async (): Promise<ExampleBundleInfo> => {
-    const dir = resolveExamplesDir();
-    const entries = fs.readdirSync(dir).sort();
-    const sqlFile = entries.find((f) => f.toLowerCase().endsWith('.sql'));
-    if (!sqlFile) {
-      throw new Error(`演示目录 ${dir} 中未找到 .sql 模板文件`);
+  ipcMain.handle(
+    IPC_CHANNELS.GET_EXAMPLE_BUNDLE,
+    async (_event, bundleId: 'itbbu' | 'legacy' = 'itbbu'): Promise<ExampleBundleInfo> => {
+      const rootExamples = resolveExamplesDir();
+      const targetDir =
+        bundleId === 'itbbu'
+          ? path.join(rootExamples, 'itbbu_inspection')
+          : rootExamples;
+
+      if (!fs.existsSync(targetDir)) {
+        throw new Error(`未找到演示样例目录: ${targetDir}`);
+      }
+
+      const entries = fs.readdirSync(targetDir).sort();
+      const sqlFile = entries.find((f) => f.toLowerCase().endsWith('.sql'));
+      if (!sqlFile) {
+        throw new Error(`演示目录 ${targetDir} 中未找到 .sql 模板文件`);
+      }
+      const dataFiles = entries.filter((f) => /\.(csv|xlsx|xls)$/i.test(f));
+      return {
+        bundleId,
+        label: bundleId === 'itbbu' ? 'itbbu信息核查' : '4G/5G 通用基站核查',
+        sqlPath: path.join(targetDir, sqlFile),
+        dataFilePaths: dataFiles.map((f) => path.join(targetDir, f)),
+      };
     }
-    const dataFiles = entries.filter((f) => /\.(csv|xlsx|xls)$/i.test(f));
-    return {
-      sqlPath: path.join(dir, sqlFile),
-      dataFilePaths: dataFiles.map((f) => path.join(dir, f)),
-    };
-  });
+  );
 
   ipcMain.handle(
     IPC_CHANNELS.PREFLIGHT,

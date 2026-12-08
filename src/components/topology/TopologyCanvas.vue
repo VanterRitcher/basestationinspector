@@ -135,8 +135,11 @@ const graphElements = computed(() => {
   g.setDefaultEdgeLabel(() => ({}));
 
   const poolDimensions = new Map<string, { width: number; height: number }>();
+  // Only render a canvas dashed Pool container for pools that have member boards assigned via board.pool_id
+  const canvasPools = data.pools.filter((p) => (boardsByPool.get(p.pool_id)?.length ?? 0) > 0);
+  const canvasPoolIdSet = new Set(canvasPools.map((p) => p.pool_id));
 
-  for (const pool of data.pools) {
+  for (const pool of canvasPools) {
     const members = boardsByPool.get(pool.pool_id) ?? [];
     const count = Math.max(1, members.length);
     const width = NODE_WIDTH + POOL_PAD_X * 2;
@@ -166,12 +169,12 @@ const graphElements = computed(() => {
   for (const f of visibleFibers) {
     const srcBoard = boardMap.get(f.source_node);
     const srcKey =
-      srcBoard?.pool_id && poolMap.has(srcBoard.pool_id)
+      srcBoard?.pool_id && canvasPoolIdSet.has(srcBoard.pool_id)
         ? `pool:${srcBoard.pool_id}`
         : f.source_node;
     const tgtBoard = boardMap.get(f.target_node);
     const tgtKey =
-      tgtBoard?.pool_id && poolMap.has(tgtBoard.pool_id)
+      tgtBoard?.pool_id && canvasPoolIdSet.has(tgtBoard.pool_id)
         ? `pool:${tgtBoard.pool_id}`
         : f.target_node;
 
@@ -225,6 +228,9 @@ const graphElements = computed(() => {
     const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + padX;
     const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + padBottom;
 
+    const firstType = rfMap.get(hull.rfIds[0])?.unit_type;
+    const unitKindLabel = firstType === 'PRRU' ? 'pRRU' : '射频单元';
+
     nodes.push({
       id: `hull:${hull.cellId}`,
       type: 'combine-hull',
@@ -235,6 +241,7 @@ const graphElements = computed(() => {
       data: {
         cellName: hull.cellName,
         rfCount: hull.rfIds.length,
+        unitKindLabel,
         width: maxX - minX,
         height: maxY - minY,
       } satisfies CombineHullNodeData,
@@ -242,7 +249,7 @@ const graphElements = computed(() => {
   }
 
   // 2. Pool Container nodes & their child Board nodes
-  for (const pool of data.pools) {
+  for (const pool of canvasPools) {
     const pos = g.node(`pool:${pool.pool_id}`);
     const dims = poolDimensions.get(pool.pool_id);
     if (!pos || !dims) continue;

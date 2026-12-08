@@ -37,6 +37,10 @@ function portTopPercent(index: number, total: number): string {
   return `${pct.toFixed(1)}%`;
 }
 
+function formatPortNo(portNo: string): string {
+  return /^[A-Za-z]/.test(portNo) ? portNo : `P${portNo}`;
+}
+
 function portDotClass(status: PortInfo['config_status']): string {
   if (status === 'CONNECTED') return '!bg-emerald-400 !border-emerald-950';
   if (status === 'ERROR') return '!bg-rose-500 !border-rose-950';
@@ -129,7 +133,7 @@ const cardRingClass = computed(() => {
         :title="`光口 ${port.port_no} (${port.direction}) · ${port.config_status} ${port.config_rate || ''}`"
         @click.stop="emit('select-port', port.port_id)"
       >
-        {{ port.direction === 'IN' ? '←' : '' }}P{{ port.port_no
+        {{ port.direction === 'IN' ? '←' : '' }}{{ formatPortNo(port.port_no)
         }}{{ port.direction === 'OUT' ? '→' : '' }}
         <span v-if="port.config_rate" class="opacity-80">{{ port.config_rate }}</span>
       </button>

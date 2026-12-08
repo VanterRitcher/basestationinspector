@@ -213,10 +213,20 @@ export const useTopologyStore = defineStore('topology', () => {
       }
     };
 
+    const getCellRefBoardIds = (cell: UiCell): string[] => {
+      const extIds = cell.ext['ref_board_ids'];
+      if (Array.isArray(extIds) && extIds.length > 0) {
+        return extIds.map(String).filter(Boolean);
+      }
+      return cell.ref_board_id ? [cell.ref_board_id] : [];
+    };
+
     const applyCellSemantics = (cell: UiCell) => {
       highlightedCellIds.add(cell.cell_id);
       if (cell.phy_board_id) highlightedNodeIds.add(cell.phy_board_id);
-      if (cell.ref_board_id) highlightedNodeIds.add(cell.ref_board_id);
+      for (const bid of getCellRefBoardIds(cell)) {
+        highlightedNodeIds.add(bid);
+      }
 
       // 1. Physical fiber path upstream from all RF units
       traceUpstreamToBoard(cell.rf_ids);
@@ -232,7 +242,7 @@ export const useTopologyStore = defineStore('topology', () => {
         }
       }
 
-      // 3. pRRU / multi-RF combine envelope hull
+      // 3. pRRU / multi-RRU combine envelope hull
       if (cell.rf_ids.length > 1) {
         combineHulls.push({
           cellId: cell.cell_id,
@@ -243,15 +253,15 @@ export const useTopologyStore = defineStore('topology', () => {
 
       // 4. Cross-board baseband compute link
       if (cell.is_cross_board && cell.ref_board_id && cell.rf_ids.length > 0) {
-        // Connect from first RF unit (or each RF unit if few, cap to primary anchor to keep clean)
         const anchorRfId = cell.rf_ids[0];
+        const bpKey = cell.ext['基带资源(bp_key)'];
         computeLinks.push({
           id: `compute:${cell.cell_id}:${anchorRfId}->${cell.ref_board_id}`,
           sourceRfId: anchorRfId,
           targetBoardId: cell.ref_board_id,
           cellId: cell.cell_id,
           cellName: cell.cell_name,
-          label: '跨板基带引用',
+          label: bpKey ? `跨板基带引用 (${String(bpKey)})` : '跨板基带引用',
         });
       }
     };
@@ -292,15 +302,25 @@ export const useTopologyStore = defineStore('topology', () => {
         }
       }
       for (const cell of data.cells) {
-        if (cell.ref_board_id === selected.id || cell.phy_board_id === selected.id) {
+        const refIds = getCellRefBoardIds(cell);
+        if (refIds.includes(selected.id) || cell.phy_board_id === selected.id) {
           highlightedCellIds.add(cell.cell_id);
         }
       }
     } else if (selected.kind === 'pool') {
-      const poolBoards = data.boards.filter((b) => b.pool_id === selected.id);
-      for (const b of poolBoards) highlightedNodeIds.add(b.board_id);
+      const poolObj = data.pools.find((p) => p.pool_id === selected.id);
+      const extBoardIds = Array.isArray(poolObj?.ext['member_board_ids'])
+        ? (poolObj!.ext['member_board_ids'] as unknown[]).map(String)
+        : [];
+      for (const bid of extBoardIds) highlightedNodeIds.add(bid);
+      for (const b of data.boards) {
+        if (b.pool_id === selected.id) highlightedNodeIds.add(b.board_id);
+      }
       for (const cell of data.cells) {
-        if (cell.ref_pool_id === selected.id) {
+        if (
+          cell.ref_pool_id === selected.id ||
+          String(cell.ext['基带资源(bp_key)'] ?? '') === selected.id
+        ) {
           highlightedCellIds.add(cell.cell_id);
         }
       }

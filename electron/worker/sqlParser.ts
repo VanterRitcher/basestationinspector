@@ -67,6 +67,7 @@ export function parseSqlTemplateContent(
   const seenCheckIds = new Set<string>();
   const seenViewIds = new Set<string>();
   const seenSourceTables = new Set<string>();
+  let templateDisplayName = path.basename(templatePath);
 
   // Strip UTF-8 BOM if present
   const text = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
@@ -192,13 +193,17 @@ export function parseSqlTemplateContent(
         lineEnd++;
       }
       const rawComment = text.slice(i, lineEnd).replace(/\r$/, '');
-      const directiveMatch = rawComment.match(/^--\s*@(source|check|view|export)\b(.*)$/i);
+      const directiveMatch = rawComment.match(/^--\s*@(template|source|check|view|export)\b(.*)$/i);
 
       if (directiveMatch) {
         const tag = directiveMatch[1].toLowerCase();
         const attrs = parseDirectiveAttrs(directiveMatch[2]);
 
-        if (tag === 'source') {
+        if (tag === 'template') {
+          if (attrs.name) {
+            templateDisplayName = attrs.name;
+          }
+        } else if (tag === 'source') {
           if (!attrs.table) {
             throw new Error(`@source 指令缺少必需属性 table: ${rawComment}`);
           }
@@ -209,7 +214,9 @@ export function parseSqlTemplateContent(
           const optional = (attrs.optional ?? 'false').toLowerCase() === 'true';
           sources.push({
             table: attrs.table,
-            fileRegex: attrs.file_regex ?? '.*',
+            sheet: attrs.sheet,
+            sheetRegex: attrs.sheet_regex,
+            fileRegex: attrs.file_regex ?? (attrs.sheet ? '' : '.*'),
             mustCols: splitCommaList(attrs.must_cols),
             optional,
             fallbackCols: splitCommaList(attrs.fallback_cols),
@@ -289,7 +296,7 @@ export function parseSqlTemplateContent(
   flushStatement();
 
   return {
-    templateName: path.basename(templatePath),
+    templateName: templateDisplayName,
     templatePath,
     sources,
     checks,

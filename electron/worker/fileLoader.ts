@@ -215,8 +215,14 @@ export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
   throw new Error(`不支持的文件格式: ${fileName}（仅支持 .csv / .xlsx / .xls）`);
 }
 
+function getCsvStem(fileName: string): string {
+  return fileName.replace(/\.[^.]+$/, '').trim();
+}
+
 /**
  * Auto-matches @source directives against scanned file/sheet candidates.
+ * Supports worksheet-name-first indexing (`sheet` / `sheet_regex`, file name unrestricted)
+ * including automatic multi-file same-sheet merging, plus backward-compatible `file_regex`.
  */
 export function matchDirectivesToCandidates(
   directives: SourceDirective[],
@@ -226,9 +232,155 @@ export function matchDirectivesToCandidates(
   const matches: SourceMatchItem[] = [];
 
   for (const directive of directives) {
+    // --- Mode A: Worksheet-name-first indexing (`sheet` or `sheet_regex`) ---
+    if (directive.sheet || directive.sheetRegex) {
+      const targetLower = (directive.sheet ?? '').trim().toLowerCase();
+      let sheetRe: RegExp | null = null;
+      if (directive.sheetRegex) {
+        try {
+          sheetRe = new RegExp(directive.sheetRegex, 'i');
+        } catch {
+          sheetRe = null;
+        }
+      }
+
+      // Collect all candidates matching by worksheet name (or CSV filename stem)
+      const exactHits: Array<{
+        item: ParsedSheetData;
+        headerRowIndex: number;
+        missingCols: string[];
+        score: number;
+      }> = [];
+
+      let bestFallback: {
+        item: ParsedSheetData;
+        headerRowIndex: number;
+        missingCols: string[];
+        score: number;
+        reason: string;
+      } | null = null;
+
+      for (const item of parsedSheets) {
+        const { candidate, rawRows } = item;
+        const sheetKey =
+          candidate.sheetName === '__CSV__'
+            ? getCsvStem(candidate.fileName)
+            : candidate.sheetName.trim();
+        const sheetKeyLower = sheetKey.toLowerCase();
+
+        const colCheck = findBestHeaderRowForCols(
+          rawRows,
+          directive.mustCols,
+          candidate.headerRowIndex
+        );
+        const colRatio =
+          directive.mustCols.length > 0
+            ? colCheck.matchedCount / directive.mustCols.length
+            : 1;
+
+        const isExactSheet = Boolean(targetLower && sheetKeyLower === targetLower);
+        const isRegexSheet = Boolean(sheetRe && sheetRe.test(sheetKey));
+
+        if (isExactSheet || isRegexSheet) {
+          const score =
+            (isExactSheet ? 100 : 85) +
+            Math.round(colRatio * 50) +
+            (colCheck.missingCols.length === 0 ? 20 : 0);
+          exactHits.push({
+            item,
+            headerRowIndex: colCheck.headerRowIndex,
+            missingCols: colCheck.missingCols,
+            score,
+          });
+          continue;
+        }
+
+        // Fallback: if no sheet name matched, allow 100% must_cols match on unused sheet
+        if (directive.mustCols.length >= 3 && colCheck.missingCols.length === 0) {
+          const score = 60 + (usedCandidateIds.has(candidate.id) ? -20 : 0);
+          if (!bestFallback || score > bestFallback.score) {
+            bestFallback = {
+              item,
+              headerRowIndex: colCheck.headerRowIndex,
+              missingCols: colCheck.missingCols,
+              score,
+              reason: `按必需列全匹配回退识别 (工作表 ${sheetKey} · 表头第 ${colCheck.headerRowIndex + 1} 行)`,
+            };
+          }
+        }
+      }
+
+      if (exactHits.length > 0) {
+        exactHits.sort((a, b) => b.score - a.score);
+        const primary = exactHits[0];
+        const allIds = exactHits.map((h) => h.item.candidate.id);
+        for (const id of allIds) usedCandidateIds.add(id);
+
+        const combinedMissing = primary.missingCols;
+        const isComplete = combinedMissing.length === 0;
+        const multiHint =
+          exactHits.length > 1 ? `（合并 ${exactHits.length} 个文件中的同名工作表）` : '';
+
+        matches.push({
+          directive,
+          matchedCandidateId: primary.item.candidate.id,
+          matchedCandidateIds: allIds,
+          headerRowIndex: primary.headerRowIndex,
+          matchScore: primary.score,
+          missingCols: combinedMissing,
+          status: isComplete ? 'MATCHED' : 'PARTIAL',
+          matchReason: isComplete
+            ? `工作表名 "${directive.sheet ?? directive.sheetRegex}" 精确索引${multiHint} (表头第 ${primary.headerRowIndex + 1} 行)`
+            : `工作表名命中${multiHint}，但缺失列: ${combinedMissing.join(', ')}`,
+        });
+        continue;
+      }
+
+      if (bestFallback) {
+        usedCandidateIds.add(bestFallback.item.candidate.id);
+        matches.push({
+          directive,
+          matchedCandidateId: bestFallback.item.candidate.id,
+          matchedCandidateIds: [bestFallback.item.candidate.id],
+          headerRowIndex: bestFallback.headerRowIndex,
+          matchScore: bestFallback.score,
+          missingCols: bestFallback.missingCols,
+          status: 'MATCHED',
+          matchReason: bestFallback.reason,
+        });
+        continue;
+      }
+
+      if (directive.optional) {
+        matches.push({
+          directive,
+          matchedCandidateId: null,
+          matchedCandidateIds: [],
+          headerRowIndex: 0,
+          matchScore: 0,
+          missingCols: [],
+          status: 'OPTIONAL_EMPTY',
+          matchReason: `未找到可选工作表 "${directive.sheet ?? directive.sheetRegex}"，将自动创建 0 行空壳表`,
+        });
+      } else {
+        matches.push({
+          directive,
+          matchedCandidateId: null,
+          matchedCandidateIds: [],
+          headerRowIndex: 0,
+          matchScore: 0,
+          missingCols: [...directive.mustCols],
+          status: 'MISSING_REQUIRED',
+          matchReason: `未找到必需工作表 "${directive.sheet ?? directive.sheetRegex}"，请手动下拉指定或补充导入文件`,
+        });
+      }
+      continue;
+    }
+
+    // --- Mode B: Backward-compatible file_regex + must_cols matching ---
     let regex: RegExp;
     try {
-      regex = new RegExp(directive.fileRegex, 'i');
+      regex = new RegExp(directive.fileRegex || '.*', 'i');
     } catch {
       regex = /.*/i;
     }
@@ -257,7 +409,6 @@ export function matchDirectivesToCandidates(
           ? colCheck.matchedCount / directive.mustCols.length
           : 1;
 
-      // Must satisfy either filename regex or at least 60% of must_cols to be considered
       if (!nameMatched && colRatio < 0.6) {
         continue;
       }
@@ -293,6 +444,7 @@ export function matchDirectivesToCandidates(
       matches.push({
         directive,
         matchedCandidateId: bestSheet.candidate.id,
+        matchedCandidateIds: [bestSheet.candidate.id],
         headerRowIndex: bestHeaderIdx,
         matchScore: bestScore,
         missingCols: bestMissing,
@@ -303,6 +455,7 @@ export function matchDirectivesToCandidates(
       matches.push({
         directive,
         matchedCandidateId: null,
+        matchedCandidateIds: [],
         headerRowIndex: 0,
         matchScore: 0,
         missingCols: [],
@@ -313,6 +466,7 @@ export function matchDirectivesToCandidates(
       matches.push({
         directive,
         matchedCandidateId: null,
+        matchedCandidateIds: [],
         headerRowIndex: 0,
         matchScore: 0,
         missingCols: [...directive.mustCols],

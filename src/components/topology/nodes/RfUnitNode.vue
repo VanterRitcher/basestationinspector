@@ -82,10 +82,16 @@ const typeBadgeClass = computed(() => {
     </template>
 
     <template #body>
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="flex items-center gap-1 text-slate-400 truncate">
-          <Radio class="h-3 w-3 shrink-0" />
+      <div class="flex items-center justify-between gap-1 text-[11px]">
+        <span class="flex items-center gap-1 text-slate-300 truncate" :title="data.rf.capability_label">
+          <Radio class="h-3 w-3 shrink-0 text-slate-400" />
           <span class="truncate">{{ data.rf.capability_label || '静态射频单元' }}</span>
+        </span>
+        <span
+          class="shrink-0 rounded bg-slate-800 px-1 py-0.2 font-mono text-[9px] text-slate-400"
+          :title="`对象标识: ${data.rf.rf_id}`"
+        >
+          {{ data.rf.rf_id }}
         </span>
       </div>
 

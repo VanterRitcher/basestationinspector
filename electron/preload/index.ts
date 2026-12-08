@@ -11,8 +11,8 @@ const api: BsiRendererApi = {
   pickSqlFile() {
     return ipcRenderer.invoke(IPC_CHANNELS.PICK_SQL_FILE);
   },
-  getExampleBundle() {
-    return ipcRenderer.invoke(IPC_CHANNELS.GET_EXAMPLE_BUNDLE);
+  getExampleBundle(bundleId?: 'itbbu' | 'legacy') {
+    return ipcRenderer.invoke(IPC_CHANNELS.GET_EXAMPLE_BUNDLE, bundleId);
   },
   preflight(params) {
     return ipcRenderer.invoke(IPC_CHANNELS.PREFLIGHT, params);

@@ -110,10 +110,19 @@ function handleDrop(event: DragEvent) {
             type="button"
             class="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
             :disabled="workspace.isBusy"
-            @click="workspace.loadExampleBundleAndPreflight()"
+            @click="workspace.loadExampleBundleAndPreflight('itbbu')"
           >
             <Sparkles class="h-3.5 w-3.5" />
-            <span>加载内置 4G/5G 演示样例</span>
+            <span>加载 itbbu信息核查 样例</span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-700 cursor-pointer"
+            :disabled="workspace.isBusy"
+            @click="workspace.loadExampleBundleAndPreflight('legacy')"
+          >
+            <span>4G/5G 通用样例</span>
           </button>
 
           <button
@@ -369,10 +378,17 @@ function handleDrop(event: DragEvent) {
         <button
           type="button"
           class="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
-          @click="workspace.loadExampleBundleAndPreflight()"
+          @click="workspace.loadExampleBundleAndPreflight('itbbu')"
         >
           <Sparkles class="h-4 w-4" />
-          <span>一键体验内置 4G/5G 共模基站演示样例</span>
+          <span>一键体验 itbbu信息核查 演示样例（多工作表自动索引）</span>
+        </button>
+        <button
+          type="button"
+          class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+          @click="workspace.loadExampleBundleAndPreflight('legacy')"
+        >
+          <span>4G/5G 通用 CSV 样例</span>
         </button>
       </div>
     </div>

@@ -200,11 +200,16 @@ export class InMemoryDuckDBEngine {
     // 1. Load raw source tables (with automatic `_source_file` and `_row_num` trace columns)
     for (const directive of parsed.sources) {
       const mapping = mappingByTable.get(directive.table);
-      const candidateId = mapping?.candidateId ?? null;
+      const candidateIds =
+        mapping?.candidateIds && mapping.candidateIds.length > 0
+          ? mapping.candidateIds.filter(Boolean)
+          : mapping?.candidateId
+            ? [mapping.candidateId]
+            : [];
 
-      if (!candidateId) {
+      if (candidateIds.length === 0) {
         if (!directive.optional) {
-          throw new Error(`缺少必需数据源表 "${directive.table}"，请在预检弹窗中指定对应文件`);
+          throw new Error(`缺少必需数据源表 "${directive.table}"，请在预检弹窗中指定对应工作表`);
         }
 
         const cols =
@@ -231,30 +236,44 @@ export class InMemoryDuckDBEngine {
         continue;
       }
 
-      let sheetData = this.cachedSheets.get(candidateId);
-      if (!sheetData) {
-        // Fallback: re-scan file if worker was restarted or cache cleared
-        const [filePath] = candidateId.split('::');
-        const rescanned = scanFileToCandidates(filePath);
-        for (const s of rescanned) {
-          this.cachedSheets.set(s.candidate.id, s);
+      // Extract rows from one or multiple matched sheets (supports multi-file same-sheet merge)
+      const extractedBatches = candidateIds.map((cid, idx) => {
+        let sheetData = this.cachedSheets.get(cid);
+        if (!sheetData) {
+          const [filePath] = cid.split('::');
+          const rescanned = scanFileToCandidates(filePath);
+          for (const s of rescanned) {
+            this.cachedSheets.set(s.candidate.id, s);
+          }
+          sheetData = this.cachedSheets.get(cid);
         }
-        sheetData = this.cachedSheets.get(candidateId);
+        if (!sheetData) {
+          throw new Error(`无法读取已映射的数据源候选: ${cid}`);
+        }
+        const headerRowIndex =
+          mapping?.headerRowByCandidate?.[cid] ??
+          (idx === 0 ? mapping?.headerRowIndex : undefined) ??
+          sheetData.candidate.headerRowIndex;
+        return extractRowsFromSheet(sheetData, headerRowIndex);
+      });
+
+      // Union columns cleanly across all merged sheets + fallbackCols so optional columns never fail SQL
+      const unifiedHeaderSet = new Set<string>();
+      for (const batch of extractedBatches) {
+        for (const h of batch.headers) unifiedHeaderSet.add(h);
       }
-
-      if (!sheetData) {
-        throw new Error(`无法读取已映射的数据源候选: ${candidateId}`);
+      for (const fc of directive.fallbackCols) {
+        if (fc && fc !== '_source_file' && fc !== '_row_num') {
+          unifiedHeaderSet.add(fc);
+        }
       }
-
-      const headerRowIndex = mapping?.headerRowIndex ?? sheetData.candidate.headerRowIndex;
-      const extracted = extractRowsFromSheet(sheetData, headerRowIndex);
-
-      if (extracted.headers.length === 0) {
-        throw new Error(`源表 "${directive.table}" 在第 ${headerRowIndex + 1} 行未检测到有效表头`);
+      const unifiedHeaders = Array.from(unifiedHeaderSet);
+      if (unifiedHeaders.length === 0) {
+        throw new Error(`源表 "${directive.table}" 未检测到有效表头`);
       }
 
       const colDefs = [
-        ...extracted.headers.map((h) => `${quoteIdent(h)} VARCHAR`),
+        ...unifiedHeaders.map((h) => `${quoteIdent(h)} VARCHAR`),
         `${quoteIdent('_source_file')} VARCHAR`,
         `${quoteIdent('_row_num')} INTEGER`,
       ];
@@ -263,26 +282,39 @@ export class InMemoryDuckDBEngine {
         `CREATE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
       );
 
-      // High-speed bulk ingestion via DuckDBAppender
+      // High-speed bulk ingestion via DuckDBAppender across all merged sheets
+      let totalRowsLoaded = 0;
       const appender = await this.conn.createAppender(directive.table);
       try {
-        for (const row of extracted.rows) {
-          for (let c = 0; c < extracted.headers.length; c++) {
-            appender.appendVarchar(row.values[c] ?? '');
+        for (const batch of extractedBatches) {
+          const idxByCol = new Map<string, number>();
+          batch.headers.forEach((h, i) => idxByCol.set(h, i));
+
+          for (const row of batch.rows) {
+            for (const colName of unifiedHeaders) {
+              const srcIdx = idxByCol.get(colName);
+              appender.appendVarchar(srcIdx !== undefined ? (row.values[srcIdx] ?? '') : '');
+            }
+            appender.appendVarchar(row.sourceFile);
+            appender.appendInteger(row.rowNum);
+            appender.endRow();
+            totalRowsLoaded++;
           }
-          appender.appendVarchar(row.sourceFile);
-          appender.appendInteger(row.rowNum);
-          appender.endRow();
         }
         appender.flushSync();
       } finally {
         appender.closeSync();
       }
 
+      const sourceLabel =
+        extractedBatches.length === 1
+          ? extractedBatches[0].sourceLabel
+          : `${extractedBatches[0].sourceLabel} 等 ${extractedBatches.length} 个同名表`;
+
       loadedTables.push({
         table: directive.table,
-        sourceLabel: extracted.sourceLabel,
-        rowCount: extracted.rows.length,
+        sourceLabel,
+        rowCount: totalRowsLoaded,
         isFallbackEmpty: false,
       });
     }
