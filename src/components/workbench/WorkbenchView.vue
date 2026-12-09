@@ -15,10 +15,12 @@ import {
   X,
 } from 'lucide-vue-next';
 import { useWorkspaceStore } from '@/stores/workspace';
+import { useTopologyStore } from '@/stores/topology';
 import PreflightModal from './PreflightModal.vue';
 import ResultTablePanel from './ResultTablePanel.vue';
 
 const workspace = useWorkspaceStore();
+const topoStore = useTopologyStore();
 
 const isDragging = ref(false);
 const activeResultId = ref<string | null>(null);
@@ -46,6 +48,51 @@ watch(
     activeResultId.value = first?.id ?? null;
   }
 );
+
+async function handleOpenNeFromResult(payload: { neId: string; row: Record<string, unknown> }) {
+  const { neId, row } = payload;
+  const neName =
+    typeof row['网元名称'] === 'string' && row['网元名称'].trim()
+      ? row['网元名称'].trim()
+      : undefined;
+  workspace.openNeTab(neId, neName);
+
+  // Load topology and auto-highlight the referenced hardware/pool/cell if identifiable
+  await topoStore.loadNeTopology(neId);
+  const topo = topoStore.dataByNeId[neId];
+  if (!topo) return;
+
+  const objId = String(row['对象标识'] ?? row['射频ID'] ?? row['对象ID'] ?? '').trim();
+  const cellIdKey = String(row['小区ID'] ?? '').trim();
+  const carrierIdKey = String(row['载波ID'] ?? '').trim();
+
+  if (objId) {
+    if (topo.rfUnits.some((r) => r.rf_id === objId)) {
+      topoStore.selectEntity(neId, { kind: 'rf', id: objId });
+      return;
+    }
+    if (topo.boards.some((b) => b.board_id === objId)) {
+      topoStore.selectEntity(neId, { kind: 'board', id: objId });
+      return;
+    }
+    if (topo.pools.some((p) => p.pool_id === objId)) {
+      topoStore.selectEntity(neId, { kind: 'pool', id: objId });
+      return;
+    }
+  }
+
+  if (cellIdKey) {
+    const matchedCell = topo.cells.find(
+      (c) =>
+        c.cell_id === cellIdKey ||
+        (String(c.ext['小区ID'] ?? '') === cellIdKey &&
+          (!carrierIdKey || String(c.ext['载波ID'] ?? '') === carrierIdKey))
+    );
+    if (matchedCell) {
+      topoStore.selectEntity(neId, { kind: 'cell', id: matchedCell.cell_id });
+    }
+  }
+}
 
 function basename(filePath: string): string {
   return filePath.split(/[/\\]/).pop() || filePath;
@@ -351,6 +398,7 @@ function handleDrop(event: DragEvent) {
             v-if="activeDataset"
             :dataset="activeDataset"
             @export-single="(id) => workspace.exportExcel([id])"
+            @open-ne="handleOpenNeFromResult"
           />
         </div>
       </div>

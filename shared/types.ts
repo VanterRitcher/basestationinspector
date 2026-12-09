@@ -173,6 +173,8 @@ export interface NeListQuery {
   page: number;
   pageSize: number;
   search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
 }
 
 export interface NeListResult {
@@ -195,6 +197,28 @@ export interface UiPool {
   ext: Record<string, unknown>;
 }
 
+export interface BoardRatCapacity {
+  tech: string; // 'NR' | 'FDL' | 'NB' | ...
+  label: string; // Display label e.g. 'NR' | 'FDL' | 'NB'
+  cfg_carriers: number;
+  cfg_bw_m: number;
+  cfg_bw_label: string;
+  max_carriers: number | null;
+  max_per_bw_m: number | null;
+  max_total_bw_m: number | null;
+  cap_spec_label: string; // e.g. '10×100M' | '4×20M' | '3×0.18M' | '不支持'
+  is_over: boolean;
+  ratio: number;
+  is_pooled?: boolean;
+}
+
+export interface RfCarrierSummaryItem {
+  tech: string;
+  bw_m: number;
+  bw_label: string;
+  count: number;
+}
+
 export interface UiBoard {
   ne_id: string;
   board_id: string;
@@ -210,7 +234,7 @@ export interface UiBoard {
   ext: Record<string, unknown>;
 }
 
-export type RfUnitType = 'AAU' | 'RRU' | 'PB' | 'PRRU';
+export type RfUnitType = 'AAU' | 'RRU' | 'PB' | 'PRRU' | (string & {});
 
 export interface UiRfUnit {
   ne_id: string;

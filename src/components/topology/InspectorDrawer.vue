@@ -8,7 +8,13 @@ import {
   Info,
   SlidersHorizontal,
 } from 'lucide-vue-next';
-import type { AlertItem, NeTopologyPayload, TraceItem } from '@shared/types';
+import type {
+  AlertItem,
+  BoardRatCapacity,
+  NeTopologyPayload,
+  RfCarrierSummaryItem,
+  TraceItem,
+} from '@shared/types';
 import { useTopologyStore } from '@/stores/topology';
 
 const props = defineProps<{
@@ -31,12 +37,43 @@ interface InspectorViewModel {
   title: string;
   subtitle: string;
   staticParams: Array<{ key: string; value: string }>;
+  capacitySectionTitle?: string;
   capacities: CapacityBar[];
+  rfCarriers?: RfCarrierSummaryItem[];
   alerts: AlertItem[];
   traces: TraceItem[];
 }
 
-const INTERNAL_EXT_KEYS = new Set(['ref_board_ids', 'member_board_ids']);
+const INTERNAL_EXT_KEYS = new Set([
+  'ref_board_ids',
+  'member_board_ids',
+  'rat_capacities',
+  'carriers_summary',
+  'skip_capacity_check',
+]);
+
+function parseExtArray<T>(ext: Record<string, unknown>, key: string): T[] {
+  const raw = ext[key];
+  if (Array.isArray(raw)) return raw as T[];
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function ratCapsToBars(prefix: string, rats: BoardRatCapacity[]): CapacityBar[] {
+  return rats.map((r) => ({
+    label: `${prefix}${r.label} 制式${r.is_pooled ? ' (池)' : ''}`,
+    configured: `${r.cfg_carriers}载 / ${r.cfg_bw_label}`,
+    total: r.cap_spec_label,
+    ratio: r.is_over ? Math.max(1.01, r.ratio || 1.01) : r.ratio || 0,
+  }));
+}
 
 function extToRows(ext: Record<string, unknown>): Array<{ key: string; value: string }> {
   return Object.entries(ext)
@@ -99,6 +136,7 @@ const model = computed<InspectorViewModel>(() => {
         extIds.length > 0
           ? data.boards.filter((b) => extIds.includes(b.board_id))
           : data.boards.filter((b) => b.pool_id === pool.pool_id);
+      const poolRats = parseExtArray<BoardRatCapacity>(pool.ext, 'rat_capacities');
       return {
         badge: '基带池',
         title: pool.pool_name,
@@ -110,20 +148,23 @@ const model = computed<InspectorViewModel>(() => {
           { key: '已配置小区汇总', value: pool.configured_capacity },
           ...extToRows(pool.ext),
         ],
-        capacities: [
-          {
-            label: '基带池静态配置占用',
-            configured: pool.configured_capacity,
-            total: pool.total_capacity,
-            ratio: pool.configured_ratio,
-          },
-          ...members.map((b) => ({
-            label: `成员板 ${b.slot_label}`,
-            configured: b.configured_capacity,
-            total: b.capacity_label,
-            ratio: b.configured_ratio,
-          })),
-        ],
+        capacities:
+          poolRats.length > 0
+            ? ratCapsToBars('基带池 · ', poolRats)
+            : [
+                {
+                  label: '基带池静态配置占用',
+                  configured: pool.configured_capacity,
+                  total: pool.total_capacity,
+                  ratio: pool.configured_ratio,
+                },
+                ...members.map((b) => ({
+                  label: `成员板 ${b.slot_label}`,
+                  configured: b.configured_capacity,
+                  total: b.capacity_label,
+                  ratio: b.configured_ratio,
+                })),
+              ],
         alerts: pool.alerts,
         traces: pool.trace,
       };
@@ -134,15 +175,19 @@ const model = computed<InspectorViewModel>(() => {
     const board = data.boards.find((b) => b.board_id === sel.id);
     if (board) {
       const pool = board.pool_id ? data.pools.find((p) => p.pool_id === board.pool_id) : null;
-      const caps: CapacityBar[] = [
-        {
-          label: `单板静态配置带宽 (${board.slot_label})`,
-          configured: board.configured_capacity,
-          total: board.capacity_label,
-          ratio: board.configured_ratio,
-        },
-      ];
-      if (pool) {
+      const boardRats = parseExtArray<BoardRatCapacity>(board.ext, 'rat_capacities');
+      const caps: CapacityBar[] =
+        boardRats.length > 0
+          ? ratCapsToBars(`${board.slot_label} · `, boardRats)
+          : [
+              {
+                label: `单板静态配置带宽 (${board.slot_label})`,
+                configured: board.configured_capacity,
+                total: board.capacity_label,
+                ratio: board.configured_ratio,
+              },
+            ];
+      if (pool && boardRats.length === 0) {
         caps.push({
           label: `所属基带池 (${pool.pool_name})`,
           configured: pool.configured_capacity,
@@ -201,19 +246,23 @@ const model = computed<InspectorViewModel>(() => {
   if (sel.kind === 'rf') {
     const rf = data.rfUnits.find((r) => r.rf_id === sel.id);
     if (rf) {
+      const skipCap =
+        rf.ext['skip_capacity_check'] === true || rf.ext['carriers_summary'] !== undefined;
+      const rfCarriers = parseExtArray<RfCarrierSummaryItem>(rf.ext, 'carriers_summary');
       return {
         badge: `射频单元 · ${rf.unit_type}`,
         title: rf.label,
         subtitle: `RF ID: ${rf.rf_id}`,
         staticParams: [
           { key: '设备类型', value: rf.unit_type },
-          { key: '硬件支持能力', value: rf.capability_label || '—' },
-          { key: '静态已配置容量', value: rf.configured_capacity || '—' },
+          { key: '硬件型号', value: rf.capability_label || '—' },
           { key: '配置光口数', value: `${rf.ports.length} 个` },
           ...extToRows(rf.ext),
         ],
+        capacitySectionTitle: skipCap ? '2. 开通载波汇总（不进行容量核查）' : undefined,
+        rfCarriers: skipCap ? rfCarriers : undefined,
         capacities:
-          rf.unit_type !== 'PB'
+          !skipCap && rf.unit_type.toUpperCase() !== 'PB'
             ? [
                 {
                   label: `${rf.unit_type} 静态配置带宽占比`,
@@ -296,7 +345,7 @@ const model = computed<InspectorViewModel>(() => {
           { key: '超级小区角色', value: cell.super_cell_name ? `${cell.super_cell_name} · ${roleText}` : roleText },
           { key: '逻辑基带引用板', value: refBoard ? `${refBoard.slot_label} (${refBoard.capacity_label})` : cell.ref_board_id },
           { key: '物理光口归属板', value: phyBoard ? `${phyBoard.slot_label} (${phyBoard.capacity_label})` : cell.phy_board_id },
-          { key: '是否跨板引用', value: cell.is_cross_board ? '是（跨板基带引用）' : '否（同板闭环）' },
+          { key: '是否跨板引用', value: cell.is_cross_board ? '是（跨板槽位 · 正常配置）' : '否（同板/同池）' },
           { key: '发射射频单元', value: `${cell.rf_ids.join(', ')} (${cell.rf_ids.length} 个)` },
           ...extToRows(cell.ext),
         ],
@@ -401,13 +450,34 @@ const model = computed<InspectorViewModel>(() => {
         </dl>
       </section>
 
-      <!-- 2. 配置容量核算 -->
+      <!-- 2. 配置容量核算 / 射频开通载波汇总 -->
       <section class="p-3.5">
         <div class="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
           <Gauge class="h-3.5 w-3.5 text-emerald-400" />
-          <span>2. 配置容量核算</span>
+          <span>{{ model.capacitySectionTitle || '2. 配置容量核算' }}</span>
         </div>
-        <div v-if="model.capacities.length === 0" class="text-[11px] text-slate-500">
+
+        <template v-if="model.rfCarriers !== undefined">
+          <div v-if="model.rfCarriers.length === 0" class="text-[11px] text-slate-500">
+            该射频单元当前暂未开通载波
+          </div>
+          <div v-else class="space-y-1.5">
+            <div
+              v-for="(item, idx) in model.rfCarriers"
+              :key="idx"
+              class="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-xs"
+            >
+              <span class="rounded bg-sky-500/15 border border-sky-500/35 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                {{ item.tech }}
+              </span>
+              <span class="font-mono text-[11px] text-slate-200 tabular-nums">
+                单载波 {{ item.bw_label }} · 共 {{ item.count }} 个载波
+              </span>
+            </div>
+          </div>
+        </template>
+
+        <div v-else-if="model.capacities.length === 0" class="text-[11px] text-slate-500">
           当前选中对象无静态容量汇总项
         </div>
         <div v-else class="space-y-2.5">

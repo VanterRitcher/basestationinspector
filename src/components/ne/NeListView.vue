@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -15,6 +18,8 @@ const workspace = useWorkspaceStore();
 const search = ref('');
 const page = ref(1);
 const pageSize = ref(50);
+const sortBy = ref<string>('');
+const sortDir = ref<'asc' | 'desc'>('asc');
 const loading = ref(false);
 const error = ref<string | null>(null);
 const result = ref<NeListResult>({
@@ -24,6 +29,11 @@ const result = ref<NeListResult>({
   page: 1,
   pageSize: 50,
 });
+
+const HIDDEN_NE_COLUMNS = new Set(['扇区对象列表']);
+const visibleDynamicColumns = computed(() =>
+  result.value.dynamicColumns.filter((col) => !HIDDEN_NE_COLUMNS.has(col))
+);
 
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -39,6 +49,8 @@ async function fetchNeList() {
       page: page.value,
       pageSize: pageSize.value,
       search: search.value,
+      sortBy: sortBy.value || undefined,
+      sortDir: sortBy.value ? sortDir.value : undefined,
     });
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
@@ -47,11 +59,27 @@ async function fetchNeList() {
   }
 }
 
+function toggleSort(col: string) {
+  if (sortBy.value !== col) {
+    sortBy.value = col;
+    sortDir.value = 'asc';
+  } else if (sortDir.value === 'asc') {
+    sortDir.value = 'desc';
+  } else {
+    sortBy.value = '';
+    sortDir.value = 'asc';
+  }
+  page.value = 1;
+  fetchNeList();
+}
+
 watch(
   () => workspace.buildSummary?.sessionId,
   () => {
     page.value = 1;
     search.value = '';
+    sortBy.value = '';
+    sortDir.value = 'asc';
     fetchNeList();
   },
   { immediate: true }
@@ -82,7 +110,7 @@ function formatExtValue(val: unknown): string {
 function isAlertColumn(col: string, val: unknown): 'error' | 'warn' | 'none' {
   const num = Number(val);
   if (/(异常|告警|error|alert|超配|冲突)/i.test(col) && Number.isFinite(num) && num > 0) {
-    return /(warn|预警|跨板)/i.test(col) ? 'warn' : 'error';
+    return /(warn|预警)/i.test(col) ? 'warn' : 'error';
   }
   return 'none';
 }
@@ -163,19 +191,31 @@ function openNe(row: UiNeListRow) {
           未找到符合条件的网元记录
         </div>
         <table v-else class="w-full border-collapse text-left text-xs">
-          <thead class="sticky top-0 z-10 bg-slate-950/95 text-[11px] text-slate-400">
+          <thead class="sticky top-0 z-10 bg-slate-950/95 text-[11px] text-slate-400 select-none">
             <tr>
               <th
-                class="sticky left-0 z-20 whitespace-nowrap border-b border-r border-slate-800 bg-slate-950 px-3.5 py-2.5 font-semibold text-sky-300"
+                class="sticky left-0 z-20 whitespace-nowrap border-b border-r border-slate-800 bg-slate-950 px-3.5 py-2.5 font-semibold text-sky-300 cursor-pointer hover:bg-slate-900"
+                @click="toggleSort('ne_id')"
               >
-                ne_id
+                <div class="inline-flex items-center gap-1">
+                  <span>ne_id</span>
+                  <ArrowUp v-if="sortBy === 'ne_id' && sortDir === 'asc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowDown v-else-if="sortBy === 'ne_id' && sortDir === 'desc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowUpDown v-else class="h-3 w-3 opacity-35" />
+                </div>
               </th>
               <th
-                v-for="col in result.dynamicColumns"
+                v-for="col in visibleDynamicColumns"
                 :key="col"
-                class="whitespace-nowrap border-b border-r border-slate-800 px-3.5 py-2.5 font-medium"
+                class="whitespace-nowrap border-b border-r border-slate-800 px-3.5 py-2.5 font-medium cursor-pointer hover:bg-slate-900 hover:text-slate-200"
+                @click="toggleSort(col)"
               >
-                {{ col }}
+                <div class="inline-flex items-center gap-1">
+                  <span>{{ col }}</span>
+                  <ArrowUp v-if="sortBy === col && sortDir === 'asc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowDown v-else-if="sortBy === col && sortDir === 'desc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowUpDown v-else class="h-3 w-3 opacity-35" />
+                </div>
               </th>
               <th class="whitespace-nowrap border-b border-slate-800 px-3.5 py-2.5 text-right font-medium">
                 操作
@@ -195,7 +235,7 @@ function openNe(row: UiNeListRow) {
                 {{ row.ne_id }}
               </td>
               <td
-                v-for="col in result.dynamicColumns"
+                v-for="col in visibleDynamicColumns"
                 :key="col"
                 class="max-w-xs truncate border-r border-slate-800/60 px-3.5 py-2.5 tabular-nums text-slate-200"
                 :title="formatExtValue(row.ext[col])"

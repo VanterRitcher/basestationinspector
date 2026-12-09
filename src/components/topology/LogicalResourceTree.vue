@@ -385,19 +385,19 @@ function isCellHighlighted(cellId: string): boolean {
                   <span v-if="cell.ext['频段']" class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-slate-300">
                     {{ cell.ext['频段'] }}{{ cell.ext['频点'] ? ` · ${cell.ext['频点']}` : '' }}
                   </span>
-                  <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
-                    基带: {{ formatBpTag(cell) }}
-                  </span>
                   <span
                     class="rounded px-1.5 py-0.5"
                     :class="
                       cell.is_cross_board
-                        ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300 font-semibold'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-sky-500/15 border border-sky-500/40 text-sky-300'
+                        : 'bg-slate-800 text-slate-300'
                     "
+                    :title="cell.is_cross_board ? '正常跨板槽位基带引用提示' : '逻辑引用基带资源'"
                   >
-                    {{ cell.is_cross_board ? '⚠ 跨板光口: ' : '光口: '
-                    }}{{ boardSlot(cell.phy_board_id) }}
+                    {{ cell.is_cross_board ? '跨板槽位: ' : '基带: ' }}{{ formatBpTag(cell) }}
+                  </span>
+                  <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
+                    光口: {{ boardSlot(cell.phy_board_id) }}
                   </span>
                   <span
                     class="rounded px-1.5 py-0.5"
@@ -463,19 +463,19 @@ function isCellHighlighted(cellId: string): boolean {
               <span v-if="cell.ext['频段']" class="rounded bg-slate-800/90 px-1.5 py-0.5 font-mono text-slate-300">
                 {{ cell.ext['频段'] }}{{ cell.ext['频点'] ? ` · ${cell.ext['频点']}` : '' }}
               </span>
-              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
-                基带: {{ formatBpTag(cell) }}
-              </span>
               <span
                 class="rounded px-1.5 py-0.5"
                 :class="
                   cell.is_cross_board
-                    ? 'bg-amber-500/20 border border-amber-500/50 text-amber-300 font-semibold'
-                    : 'bg-slate-800 text-slate-400'
+                    ? 'bg-sky-500/15 border border-sky-500/40 text-sky-300'
+                    : 'bg-slate-800 text-slate-300'
                 "
+                :title="cell.is_cross_board ? '正常跨板槽位基带引用提示' : '逻辑引用基带资源'"
               >
-                {{ cell.is_cross_board ? '⚠ 跨板光口: ' : '光口: '
-                }}{{ boardSlot(cell.phy_board_id) }}
+                {{ cell.is_cross_board ? '跨板槽位: ' : '基带: ' }}{{ formatBpTag(cell) }}
+              </span>
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 text-slate-400">
+                光口: {{ boardSlot(cell.phy_board_id) }}
               </span>
               <span
                 class="rounded px-1.5 py-0.5"

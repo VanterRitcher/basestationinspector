@@ -38,32 +38,32 @@ async function main() {
   addSheetWithRows(
     wb1,
     'ReplaceableUnit',
-    ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '用户定义信息', '槽位编号'],
+    ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '用户定义信息', '槽位编号', '硬件功能', '设备功能模式'],
     [
       // NE 101-123456: 基带板 (多板池 VBP_1_8 + VBP_1_4，单板 VBP_1_7，非射频主控板 VSW_1_1)
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VSW_1_1', 'VSW_1_1', 'VSWd2', '主控交换板', '1'],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_4', 'VBP_1_4', 'VBPe01', '5G大算力基带板-4槽', '4'],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_8', 'VBP_1_8', 'VBPc5', '5G主光口基带板-8槽', '8'],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPc5', '4G/NB独立基带板-7槽', '7'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VSW_1_1', 'VSW_1_1', 'VSWd2', '主控交换板', '1', 'CTRL_SW', 'CTRL_STD'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_4', 'VBP_1_4', 'VBPe01', '5G大算力基带板-4槽', '4', 'BB_NR_HIGH', 'NR_800M_MODE'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_8', 'VBP_1_8', 'VBPc5', '5G主光口基带板-8槽', '8', 'BB_MULTIMODE', 'MULTI_400M_MODE'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPc5', '4G/NB独立基带板-7槽', '7', 'BB_MULTIMODE', 'MULTI_COMPACT'],
       // NE 101-123456: 宏站 AAU/RRU（含超级小区与多 RRU 联合载波 206;211;216）
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=206', '206', 'R9254 S8500(A6A)', '饭堂NR-RRU305-5NJBB112', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=211', '211', 'R9254 S8500(A6A)', '体育馆西NR-RRU306', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=216', '216', 'R9254 S8500(A6A)', '体育馆东NR-RRU307', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=AAU_301', 'AAU_301', 'A9631A S26', '广场宏站AAU-1扇区', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=RRU_4G_1', 'RRU_4G_1', 'R8862A S1800', '4G-FDD-1800M主RRU', ''],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=206', '206', 'R9254 S8500(A6A)', '饭堂NR-RRU305-5NJBB112', '', 'RF_MACRO_RRU', 'RRU_NR_200M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=211', '211', 'R9254 S8500(A6A)', '体育馆西NR-RRU306', '', 'RF_MACRO_RRU', 'RRU_NR_200M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=216', '216', 'R9254 S8500(A6A)', '体育馆东NR-RRU307', '', 'RF_MACRO_RRU', 'RRU_NR_200M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=AAU_301', 'AAU_301', 'A9631A S26', '广场宏站AAU-1扇区', '', 'RF_64T_AAU', 'AAU_NR_200M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=RRU_4G_1', 'RRU_4G_1', 'R8862A S1800', '4G-FDD-1800M主RRU', '', 'RF_MACRO_RRU', 'RRU_FDD_60M'],
       // NE 101-123456: 室分 PB_20 下挂 4 个 pRRU
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PB_20', 'PB_20', 'QCell_PB5200', 'A栋室分汇聚PB-20', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_201', 'PRRU_201', 'pRRU_R8139', '1F大厅pRRU-201', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_202', 'PRRU_202', 'pRRU_R8139', '2F走廊pRRU-202', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_203', 'PRRU_203', 'pRRU_R8139', '3F看台pRRU-203', ''],
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_204', 'PRRU_204', 'pRRU_R8139', '4F贵宾厅pRRU-204', ''],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PB_20', 'PB_20', 'QCell_PB5200', 'A栋室分汇聚PB-20', '', 'RF_QCELL_PB', 'PB_HUB_MODE'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_201', 'PRRU_201', 'pRRU_R8139', '1F大厅pRRU-201', '', 'RF_QCELL_PRRU', 'PRRU_NR_100M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_202', 'PRRU_202', 'pRRU_R8139', '2F走廊pRRU-202', '', 'RF_QCELL_PRRU', 'PRRU_NR_100M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_203', 'PRRU_203', 'pRRU_R8139', '3F看台pRRU-203', '', 'RF_QCELL_PRRU', 'PRRU_NR_100M'],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=PRRU_204', 'PRRU_204', 'pRRU_R8139', '4F贵宾厅pRRU-204', '', 'RF_QCELL_PRRU', 'PRRU_NR_100M'],
       // NE 101-123456: 孤立 RRU（无 RiCable 上联，验证核查）
-      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=RRU_ORPHAN_99', 'RRU_ORPHAN_99', 'R8862A S1800', '未接光纤闲置RRU-99', ''],
+      ['101', '123456', '广州天河体育中心ITBBU枢纽站', 'Equipment=1,ReplaceableUnit=RRU_ORPHAN_99', 'RRU_ORPHAN_99', 'R8862A S1800', '未接光纤闲置RRU-99', '', 'RF_MACRO_RRU', 'RRU_FDD_60M'],
 
       // NE 102-123456: 第二子网同名网元ID（验证子网+网元ID隔离）
-      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=VBP_1_3', 'VBP_1_3', 'VBPe01', '琶洲5G基带板-3槽', '3'],
-      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=AAU_501', 'AAU_501', 'A9631A S26', '展馆北门AAU-501', ''],
-      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=AAU_502', 'AAU_502', 'A9631A S26', '展馆南门AAU-502', ''],
+      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=VBP_1_3', 'VBP_1_3', 'VBPe01', '琶洲5G基带板-3槽', '3', 'BB_NR_HIGH', 'NR_800M_MODE'],
+      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=AAU_501', 'AAU_501', 'A9631A S26', '展馆北门AAU-501', '', 'RF_64T_AAU', 'AAU_NR_200M'],
+      ['102', '123456', '广州海珠琶洲展馆ITBBU站', 'Equipment=1,ReplaceableUnit=AAU_502', 'AAU_502', 'A9631A S26', '展馆南门AAU-502', '', 'RF_64T_AAU', 'AAU_NR_200M'],
     ]
   );
 
@@ -146,35 +146,34 @@ async function main() {
   ];
 
   addSheetWithRows(wb2, 'nrCell', carrierHeaders, [
-    // 多载波超级小区 (NRPhysicalCellDUId=101, 两条不同 NRCarrierId=1,2)
-    // Carrier 1 引用 3 个 RRU (206;211;216) 联合覆盖，引用多板基带池 BF-3 (8;4)
-    ['101', '123456', '512001', 'NR', '100', '504990', 'n41', '体育中心NR超级小区_饭堂片区', '101', '1', '206;211;216', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
-    // Carrier 2 绑定 AAU_301，构成超级小区辅载波
-    ['101', '123456', '512001', 'NR', '100', '513000', 'n41', '体育中心NR超级小区_广场宏覆盖', '101', '2', 'AAU_301', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
+    // 多载波超级小区 (NRPhysicalCellDUId=101, 两条不同 NRCarrierId=1,2), 制式为 TNR
+    ['101', '123456', '512001', 'TNR', '100', '504990', 'n41', '体育中心NR超级小区_饭堂片区', '101', '1', '206;211;216', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
+    ['101', '123456', '512001', 'TNR', '100', '513000', 'n41', '体育中心NR超级小区_广场宏覆盖', '101', '2', 'AAU_301', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
     // 室分 4 个 pRRU 合并小区，挂在 PB_20 下
-    ['101', '123456', '512001', 'NR', '100', '633984', 'n78', 'A栋室分5G合并小区', '102', '1', 'PRRU_201;PRRU_202;PRRU_203;PRRU_204', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11'],
-    // 跨板引用演示：AAU_301 物理连在 VBP_1_4，但逻辑引用单板基带资源 BF_8 (VBP_1_7)!
-    ['101', '123456', '512001', 'NR', '150', '640000', 'n78', '广场NR跨板扩容小区', '103', '1', 'AAU_301', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
+    ['101', '123456', '512001', 'TNR', '100', '633984', 'n78', 'A栋室分5G合并小区', '102', '1', 'PRRU_201;PRRU_202;PRRU_203;PRRU_204', 'BF-3', '8;4', 'VBPc5;VBPe01', 'MCC=460,MNC=11'],
+    // 跨板引用演示：AAU_301 物理连在 VBP_1_4，逻辑引用单板基带资源 BF_8 (VBP_1_7)
+    ['101', '123456', '512001', 'TNR', '100', '640000', 'n78', '广场NR跨板扩容小区', '103', '1', 'AAU_301', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
     // NE 102-123456
-    ['102', '123456', '512002', 'NR', '100', '504990', 'n41', '琶洲展馆北门5G小区', '201', '1', 'AAU_501', 'BF-1', '3', 'VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
-    ['102', '123456', '512002', 'NR', '100', '504990', 'n41', '琶洲展馆南门5G小区', '202', '1', 'AAU_502', 'BF-1', '3', 'VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
+    ['102', '123456', '512002', 'TNR', '100', '504990', 'n41', '琶洲展馆北门5G小区', '201', '1', 'AAU_501', 'BF-1', '3', 'VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
+    ['102', '123456', '512002', 'TNR', '100', '504990', 'n41', '琶洲展馆南门5G小区', '202', '1', 'AAU_502', 'BF-1', '3', 'VBPe01', 'MCC=460,MNC=11;MCC=460,MNC=01'],
   ]);
 
   addSheetWithRows(wb2, 'fdd_lte_cp', carrierHeaders, [
-    // RRU_4G_1 (上限 60M) 承载多个载波触发超配预警，同时 BF_8 (400M) 汇总超配预警
-    ['101', '123456', '412001', 'FDD-LTE', '20', '1650', 'B3', '体育中心FDD_1800M_主载波', '301', '1', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
-    ['101', '123456', '412001', 'FDD-LTE', '20', '1850', 'B3', '体育中心FDD_1800M_二载波', '301', '2', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
-    ['101', '123456', '412001', 'FDD-LTE', '25', '2450', 'B1', '体育中心FDD_2100M_扩容载波', '302', '1', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11;MCC=460,MNC=01'],
+    // 模拟真实 FDD-LTE (FDL) 场景：含 NRPhysicalCellDUId 为空的行，且在 BF_8 上触发 FDL 制式超载波上限 (3载 > 2载)
+    ['101', '123456', '412001', 'FDL', '20', '1650', 'B3', '体育中心FDD_1800M_主载波', '301', '1', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
+    ['101', '123456', '412001', 'FDL', '20', '1850', 'B3', '体育中心FDD_1800M_二载波', '301', '2', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
+    ['101', '123456', '412001', 'FDL', '20', '2450', 'B1', '体育中心FDD_2100M_扩容载波', '', '', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11;MCC=460,MNC=01'],
   ]);
 
   addSheetWithRows(wb2, 'nb_cp', carrierHeaders, [
-    ['101', '123456', '412001', 'NB-IoT', '5', '3688', 'B8', '体育中心NB物联网小区', '401', '1', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
+    // 模拟真实 NB 场景：0.18M 带宽且 NRPhysicalCellDUId 为空
+    ['101', '123456', '412001', 'NB', '0.18', '3688', 'B8', '体育中心NB物联网小区', '', '', 'RRU_4G_1', 'BF_8', '7', 'VBPc5', 'MCC=460,MNC=11'],
   ]);
 
   await wb2.xlsx.writeFile(path.join(outDir, '任意命名_无线载波导出_02.xlsx'));
 
   // ==========================================================================
-  // Workbook 3: 设备能力字典表 bp_cap
+  // Workbook 3: 设备能力与类型映射字典表 (bp_cap / capacity / equip_type)
   // ==========================================================================
   const wb3 = new ExcelJS.Workbook();
   addSheetWithRows(wb3, 'bp_cap', ['设备名称', '支持能力'], [
@@ -185,6 +184,23 @@ async function main() {
     ['R8862A S1800', '60'],
     ['pRRU_R8139', '100'],
   ]);
+
+  addSheetWithRows(wb3, 'capacity', ['设备功能模式', '支持能力'], [
+    ['NR_800M_MODE', 'NR_8_100'],
+    ['MULTI_400M_MODE', 'NR_4_100;FDL_4_20;NB_3_0.18'],
+    ['MULTI_COMPACT', 'NR_2_100;FDL_2_20;NB_3_0.18'],
+  ]);
+
+  addSheetWithRows(wb3, 'equip_type', ['硬件功能', '设备类型'], [
+    ['CTRL_SW', '主控板'],
+    ['BB_NR_HIGH', 'BBU'],
+    ['BB_MULTIMODE', 'BBU'],
+    ['RF_64T_AAU', 'AAU'],
+    ['RF_MACRO_RRU', 'RRU'],
+    ['RF_QCELL_PB', 'PB'],
+    ['RF_QCELL_PRRU', 'PRRU'],
+  ]);
+
   await wb3.xlsx.writeFile(path.join(outDir, '设备型号支持能力字典.xlsx'));
 
   console.log('[generate-itbbu-examples] Generated multi-sheet Excel demo files in examples/itbbu_inspection/');

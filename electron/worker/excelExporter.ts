@@ -42,7 +42,7 @@ function detectRowSeverity(
       if (/(ERROR|超配|异常|未匹配|孤立|冲突|失败)/i.test(s)) {
         return 'ERROR';
       }
-      if (/(WARN|跨板|警告|预警)/i.test(s)) {
+      if (/(WARN|警告|预警)/i.test(s)) {
         return 'WARN';
       }
     }

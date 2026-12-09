@@ -1,6 +1,0 @@
-# 导出表: 室分 PB 下挂 pRRU 光电级联表 (可选表)
-网元ID,PB设备ID,PB端口,pRRU设备ID,pRRU端口,协议类型,配置速率,级联跳数
-NE_HZ_001,PB_1,1,PRRU_1,0,eCPRI,10G,2
-NE_HZ_001,PB_1,2,PRRU_2,0,eCPRI,10G,2
-NE_HZ_001,PB_1,3,PRRU_3,0,eCPRI,10G,2
-NE_HZ_001,PB_1,4,PRRU_4,0,eCPRI,10G,2

@@ -32,13 +32,40 @@ const ui = computed(() => topoStore.ensureUi(props.neId));
 const highlights = computed(() => topoStore.getHighlights(props.neId));
 
 const NODE_WIDTH = 224;
-const BOARD_HEIGHT = 132;
-const RF_HEIGHT = 128;
+const BOARD_BASE_HEIGHT = 132;
+const RF_BASE_HEIGHT = 128;
 const PB_HEIGHT = 148;
 const POOL_HEADER_HEIGHT = 64;
 const POOL_PAD_X = 20;
 const POOL_PAD_BOTTOM = 20;
 const POOL_BOARD_GAP = 22;
+
+function getArrayExtLength(ext: Record<string, unknown>, key: string): number {
+  const raw = ext[key];
+  if (Array.isArray(raw)) return raw.length;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  }
+  return 0;
+}
+
+function estimateBoardHeight(board: NeTopologyPayload['boards'][number]): number {
+  const ratCount = getArrayExtLength(board.ext, 'rat_capacities');
+  if (ratCount <= 1) return BOARD_BASE_HEIGHT;
+  return BOARD_BASE_HEIGHT + (ratCount - 1) * 34;
+}
+
+function estimateRfHeight(rf: NeTopologyPayload['rfUnits'][number]): number {
+  if (rf.unit_type.toUpperCase() === 'PB') return PB_HEIGHT;
+  const carrierGroups = getArrayExtLength(rf.ext, 'carriers_summary');
+  if (carrierGroups <= 2) return RF_BASE_HEIGHT;
+  return RF_BASE_HEIGHT + Math.ceil((carrierGroups - 2) / 2) * 24;
+}
 
 const layers: Array<{ key: TopologyLayer; label: string; icon: typeof Cpu }> = [
   { key: 'ports', label: '硬件端口', icon: Cpu },
@@ -59,7 +86,7 @@ const pbDescendantMap = computed(() => {
 
   const map = new Map<string, Set<string>>();
   for (const rf of props.topology.rfUnits) {
-    if (rf.unit_type !== 'PB') continue;
+    if (rf.unit_type.toUpperCase() !== 'PB') continue;
     const desc = new Set<string>();
     const queue = [...(childrenByNode.get(rf.rf_id) ?? [])];
     while (queue.length > 0) {
@@ -93,21 +120,14 @@ function hasPortId(ports: PortInfo[], portId: string): boolean {
 }
 
 /**
- * Builds deterministic Dagre Left-to-Right layout with Pool containers,
- * Board nodes, RF cascade nodes, Combine Hull overlays, Fiber edges, and Compute Links.
+ * Computes stable Dagre Left-to-Right layout once on the full topology so
+ * collapsing/expanding PB subtrees never shifts other nodes or jumps the viewport.
  */
-const graphElements = computed(() => {
+const baseLayout = computed(() => {
   const data = props.topology;
-  const hl = highlights.value;
-  const activeLayer = ui.value.activeLayer;
-  const selected = ui.value.selected;
-  const hidden = hiddenNodeIds.value;
-
   const poolMap = new Map(data.pools.map((p) => [p.pool_id, p]));
   const boardMap = new Map(data.boards.map((b) => [b.board_id, b]));
-  const rfMap = new Map(data.rfUnits.map((r) => [r.rf_id, r]));
 
-  // Group boards by pool_id
   const boardsByPool = new Map<string, typeof data.boards>();
   const standaloneBoards: typeof data.boards = [];
   for (const board of data.boards) {
@@ -120,10 +140,6 @@ const graphElements = computed(() => {
     }
   }
 
-  // Visible RF units
-  const visibleRfUnits = data.rfUnits.filter((r) => !hidden.has(r.rf_id));
-
-  // Build Dagre graph (LR) using pool super-nodes so boards in a pool stay grouped cleanly
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: 'LR',
@@ -135,38 +151,50 @@ const graphElements = computed(() => {
   g.setDefaultEdgeLabel(() => ({}));
 
   const poolDimensions = new Map<string, { width: number; height: number }>();
-  // Only render a canvas dashed Pool container for pools that have member boards assigned via board.pool_id
+  const boardHeights = new Map<string, number>();
+  for (const b of data.boards) {
+    boardHeights.set(b.board_id, estimateBoardHeight(b));
+  }
+  const rfHeights = new Map<string, number>();
+  for (const rf of data.rfUnits) {
+    rfHeights.set(rf.rf_id, estimateRfHeight(rf));
+  }
+
   const canvasPools = data.pools.filter((p) => (boardsByPool.get(p.pool_id)?.length ?? 0) > 0);
   const canvasPoolIdSet = new Set(canvasPools.map((p) => p.pool_id));
 
   for (const pool of canvasPools) {
     const members = boardsByPool.get(pool.pool_id) ?? [];
-    const count = Math.max(1, members.length);
+    const totalBoardH = members.reduce(
+      (sum, b) => sum + (boardHeights.get(b.board_id) ?? BOARD_BASE_HEIGHT),
+      0
+    );
     const width = NODE_WIDTH + POOL_PAD_X * 2;
     const height =
       POOL_HEADER_HEIGHT +
       16 +
-      count * BOARD_HEIGHT +
-      Math.max(0, count - 1) * POOL_BOARD_GAP +
+      Math.max(BOARD_BASE_HEIGHT, totalBoardH) +
+      Math.max(0, members.length - 1) * POOL_BOARD_GAP +
       POOL_PAD_BOTTOM;
     poolDimensions.set(pool.pool_id, { width, height });
     g.setNode(`pool:${pool.pool_id}`, { width, height });
   }
 
   for (const b of standaloneBoards) {
-    g.setNode(b.board_id, { width: NODE_WIDTH, height: BOARD_HEIGHT });
+    g.setNode(b.board_id, {
+      width: NODE_WIDTH,
+      height: boardHeights.get(b.board_id) ?? BOARD_BASE_HEIGHT,
+    });
   }
 
-  for (const rf of visibleRfUnits) {
-    const h = rf.unit_type === 'PB' ? PB_HEIGHT : RF_HEIGHT;
-    g.setNode(rf.rf_id, { width: NODE_WIDTH, height: h });
+  for (const rf of data.rfUnits) {
+    g.setNode(rf.rf_id, {
+      width: NODE_WIDTH,
+      height: rfHeights.get(rf.rf_id) ?? RF_BASE_HEIGHT,
+    });
   }
 
-  // Register visible fiber edges into Dagre (mapping pooled boards to their pool super-node)
-  const visibleFibers = data.fibers.filter(
-    (f) => !hidden.has(f.source_node) && !hidden.has(f.target_node)
-  );
-  for (const f of visibleFibers) {
+  for (const f of data.fibers) {
     const srcBoard = boardMap.get(f.source_node);
     const srcKey =
       srcBoard?.pool_id && canvasPoolIdSet.has(srcBoard.pool_id)
@@ -185,9 +213,53 @@ const graphElements = computed(() => {
 
   dagre.layout(g);
 
-  // Track absolute node boxes for Combine Hull overlay calculation
-  const absBox = new Map<string, { x: number; y: number; w: number; h: number }>();
+  const nodePos = new Map<string, { x: number; y: number }>();
+  for (const id of g.nodes()) {
+    const pos = g.node(id);
+    if (pos) nodePos.set(id, { x: pos.x, y: pos.y });
+  }
 
+  return {
+    boardsByPool,
+    standaloneBoards,
+    canvasPools,
+    poolDimensions,
+    boardHeights,
+    rfHeights,
+    nodePos,
+  };
+});
+
+/**
+ * Builds Vue Flow nodes & edges using stable precomputed Dagre coordinates,
+ * filtering collapsed PB descendants without altering layout or viewport.
+ */
+const graphElements = computed(() => {
+  const data = props.topology;
+  const hl = highlights.value;
+  const activeLayer = ui.value.activeLayer;
+  const selected = ui.value.selected;
+  const hidden = hiddenNodeIds.value;
+
+  const {
+    boardsByPool,
+    standaloneBoards,
+    canvasPools,
+    poolDimensions,
+    boardHeights,
+    rfHeights,
+    nodePos,
+  } = baseLayout.value;
+
+  const boardMap = new Map(data.boards.map((b) => [b.board_id, b]));
+  const rfMap = new Map(data.rfUnits.map((r) => [r.rf_id, r]));
+
+  const visibleRfUnits = data.rfUnits.filter((r) => !hidden.has(r.rf_id));
+  const visibleFibers = data.fibers.filter(
+    (f) => !hidden.has(f.source_node) && !hidden.has(f.target_node)
+  );
+
+  const absBox = new Map<string, { x: number; y: number; w: number; h: number }>();
   const nodes: Node[] = [];
 
   const handleSelectPort = (portId: string, parentNodeId: string) => {
@@ -197,12 +269,10 @@ const graphElements = computed(() => {
     topoStore.togglePbCollapse(props.neId, pbId);
   };
 
-  // 1. Combine Hull nodes (rendered behind RF cards at zIndex: -1)
-  // First compute absolute positions of all visible RF nodes
   for (const rf of visibleRfUnits) {
-    const pos = g.node(rf.rf_id);
+    const pos = nodePos.get(rf.rf_id);
     if (!pos) continue;
-    const h = rf.unit_type === 'PB' ? PB_HEIGHT : RF_HEIGHT;
+    const h = rfHeights.get(rf.rf_id) ?? RF_BASE_HEIGHT;
     absBox.set(rf.rf_id, {
       x: pos.x - NODE_WIDTH / 2,
       y: pos.y - h / 2,
@@ -228,7 +298,7 @@ const graphElements = computed(() => {
     const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + padX;
     const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + padBottom;
 
-    const firstType = rfMap.get(hull.rfIds[0])?.unit_type;
+    const firstType = rfMap.get(hull.rfIds[0])?.unit_type?.toUpperCase();
     const unitKindLabel = firstType === 'PRRU' ? 'pRRU' : '射频单元';
 
     nodes.push({
@@ -250,7 +320,7 @@ const graphElements = computed(() => {
 
   // 2. Pool Container nodes & their child Board nodes
   for (const pool of canvasPools) {
-    const pos = g.node(`pool:${pool.pool_id}`);
+    const pos = nodePos.get(`pool:${pool.pool_id}`);
     const dims = poolDimensions.get(pool.pool_id);
     if (!pos || !dims) continue;
 
@@ -281,9 +351,11 @@ const graphElements = computed(() => {
       } satisfies PoolGroupNodeData,
     });
 
-    members.forEach((board, idx) => {
+    let cursorY = POOL_HEADER_HEIGHT + 16;
+    members.forEach((board) => {
       const relX = POOL_PAD_X;
-      const relY = POOL_HEADER_HEIGHT + 16 + idx * (BOARD_HEIGHT + POOL_BOARD_GAP);
+      const relY = cursorY;
+      cursorY += (boardHeights.get(board.board_id) ?? BOARD_BASE_HEIGHT) + POOL_BOARD_GAP;
       const isSelected = selected?.kind === 'board' && selected.id === board.board_id;
       const isHighlighted = hl.highlightedNodeIds.has(board.board_id);
 
@@ -308,15 +380,16 @@ const graphElements = computed(() => {
 
   // 3. Standalone Board nodes
   for (const board of standaloneBoards) {
-    const pos = g.node(board.board_id);
+    const pos = nodePos.get(board.board_id);
     if (!pos) continue;
+    const bh = boardHeights.get(board.board_id) ?? BOARD_BASE_HEIGHT;
     const isSelected = selected?.kind === 'board' && selected.id === board.board_id;
     const isHighlighted = hl.highlightedNodeIds.has(board.board_id);
 
     nodes.push({
       id: board.board_id,
       type: 'board-node',
-      position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - BOARD_HEIGHT / 2 },
+      position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - bh / 2 },
       zIndex: 10,
       data: {
         board,
@@ -329,14 +402,15 @@ const graphElements = computed(() => {
     });
   }
 
-  // 4. Visible RF Unit nodes (AAU / RRU / PB / pRRU)
+  // 4. Visible RF Unit nodes (AAU / RRU / PB / pRRU / equip_type)
   for (const rf of visibleRfUnits) {
     const box = absBox.get(rf.rf_id);
     if (!box) continue;
     const isSelected = selected?.kind === 'rf' && selected.id === rf.rf_id;
     const isHighlighted = hl.highlightedNodeIds.has(rf.rf_id);
     const descSet = pbDescendantMap.value.get(rf.rf_id);
-    const isCollapsiblePb = rf.unit_type === 'PB' && Boolean(descSet && descSet.size > 0);
+    const isCollapsiblePb =
+      rf.unit_type.toUpperCase() === 'PB' && Boolean(descSet && descSet.size > 0);
 
     nodes.push({
       id: rf.rf_id,
@@ -420,9 +494,9 @@ const graphElements = computed(() => {
   return { nodes, edges };
 });
 
-// Fit view whenever NE changes or PB collapse changes
+// Only auto fitView when switching NE (never reset viewport when collapsing/expanding PB)
 watch(
-  () => [props.neId, ui.value.collapsedPbIds.length],
+  () => props.neId,
   async () => {
     await nextTick();
     setTimeout(() => {
@@ -553,7 +627,7 @@ function handlePaneClick() {
       </span>
       <span class="flex items-center gap-1">
         <span class="inline-block h-0.5 w-4 border-t-2 border-dashed border-sky-400" />
-        跨板基带引用
+        跨板槽位引用
       </span>
       <span class="flex items-center gap-1">
         <span class="inline-block h-2.5 w-2.5 rounded border-2 border-amber-400" />
@@ -565,7 +639,7 @@ function handlePaneClick() {
       </span>
       <span class="flex items-center gap-1">
         <span class="inline-block h-2.5 w-2.5 rounded border border-fuchsia-400 bg-fuchsia-500/25" />
-        pRRU 合并包络
+        pRRU 射频合并
       </span>
       <span class="flex items-center gap-1">
         <span class="inline-block h-2 w-2 rounded-full bg-rose-500" />

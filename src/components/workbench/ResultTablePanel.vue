@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Download, Search } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, Search } from 'lucide-vue-next';
 import type { PagedTableResult, ResultDatasetMeta } from '@shared/types';
 
 const props = defineProps<{
@@ -9,6 +9,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'export-single', datasetId: string): void;
+  (e: 'open-ne', payload: { neId: string; row: Record<string, unknown> }): void;
 }>();
 
 const search = ref('');
@@ -75,6 +76,36 @@ function formatCell(val: unknown): string {
   return String(val);
 }
 
+function extractNeIdFromRow(row: Record<string, unknown>): string | null {
+  const directKeys = ['网元键(子网-网元ID)', 'ne_id', 'NE_ID'];
+  for (const k of directKeys) {
+    const val = String(row[k] ?? '').trim();
+    if (val) return val;
+  }
+  const subnet = String(row['子网'] ?? row['subnet_id'] ?? '').trim();
+  const meid = String(row['网元ID'] ?? row['meid'] ?? '').trim();
+  if (subnet && meid) return `${subnet}-${meid}`;
+  if (meid) return meid;
+
+  const multi = String(row['涉及网元'] ?? '').trim();
+  if (multi) {
+    const first = multi.split(/[,;，；]/)[0]?.trim();
+    if (first) return first;
+  }
+  return null;
+}
+
+const hasNavigableNe = computed(() =>
+  result.value.rows.some((r) => extractNeIdFromRow(r) !== null)
+);
+
+function handleRowClick(row: Record<string, unknown>) {
+  const neId = extractNeIdFromRow(row);
+  if (neId) {
+    emit('open-ne', { neId, row });
+  }
+}
+
 function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'normal' {
   if (props.dataset.kind === 'check') {
     if (props.dataset.level === 'ERROR') return 'error';
@@ -83,7 +114,7 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
   for (const [k, v] of Object.entries(row)) {
     const str = String(v ?? '');
     if (/(超配|异常|ERROR|未匹配|孤立)/i.test(str)) return 'error';
-    if (/(跨板|WARN|预警)/i.test(str)) return 'warn';
+    if (/(WARN|预警)/i.test(str)) return 'warn';
     if (k.includes('ratio') || k.includes('占用率')) {
       const n = parseFloat(str.replace('%', ''));
       if (Number.isFinite(n) && (str.includes('%') ? n > 100 : n > 1)) return 'error';
@@ -176,6 +207,12 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
             >
               {{ col }}
             </th>
+            <th
+              v-if="hasNavigableNe"
+              class="whitespace-nowrap border-b border-slate-800 px-3 py-2 text-right font-medium"
+            >
+              拓扑定位
+            </th>
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-800/70">
@@ -183,13 +220,15 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
             v-for="(row, rIdx) in result.rows"
             :key="rIdx"
             class="transition-colors"
-            :class="
+            :class="[
+              extractNeIdFromRow(row) ? 'cursor-pointer' : '',
               isHighlightRow(row) === 'error'
-                ? 'bg-rose-500/8 hover:bg-rose-500/15 text-rose-100'
+                ? 'bg-rose-500/8 hover:bg-rose-500/18 text-rose-100'
                 : isHighlightRow(row) === 'warn'
-                  ? 'bg-amber-500/8 hover:bg-amber-500/15 text-amber-100'
-                  : 'hover:bg-slate-800/50 text-slate-200'
-            "
+                  ? 'bg-amber-500/8 hover:bg-amber-500/18 text-amber-100'
+                  : 'hover:bg-sky-500/10 text-slate-200',
+            ]"
+            @click="handleRowClick(row)"
           >
             <td
               class="border-r border-slate-800/60 px-2.5 py-1.5 text-center text-[11px] text-slate-500 tabular-nums"
@@ -203,6 +242,20 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
               :title="formatCell(row[col])"
             >
               {{ formatCell(row[col]) }}
+            </td>
+            <td
+              v-if="hasNavigableNe"
+              class="whitespace-nowrap px-3 py-1.5 text-right"
+            >
+              <button
+                v-if="extractNeIdFromRow(row)"
+                type="button"
+                class="inline-flex items-center gap-1 rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+                @click.stop="handleRowClick(row)"
+              >
+                <span>查看拓扑</span>
+                <ExternalLink class="h-3 w-3" />
+              </button>
             </td>
           </tr>
         </tbody>

@@ -261,7 +261,7 @@ export const useTopologyStore = defineStore('topology', () => {
           targetBoardId: cell.ref_board_id,
           cellId: cell.cell_id,
           cellName: cell.cell_name,
-          label: bpKey ? `跨板基带引用 (${String(bpKey)})` : '跨板基带引用',
+          label: bpKey ? `跨板槽位 (${String(bpKey)})` : '跨板槽位引用',
         });
       }
     };
@@ -288,7 +288,7 @@ export const useTopologyStore = defineStore('topology', () => {
               targetBoardId: cell.ref_board_id,
               cellId: cell.cell_id,
               cellName: cell.cell_name,
-              label: '跨板基带引用',
+              label: '跨板槽位引用',
             });
           }
         }

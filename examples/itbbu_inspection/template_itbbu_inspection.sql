@@ -6,39 +6,138 @@
 
 -- 1. 声明所需工作表映射规则（按 sheet 名称精确索引）
 -- @source table=raw_managed_element  sheet="ManagedElement"  must_cols="子网,网元ID,网元名称" optional=false
--- @source table=raw_replaceable_unit sheet="ReplaceableUnit" must_cols="子网,网元ID,LDN,对象标识,设备名称" optional=false
+-- @source table=raw_replaceable_unit sheet="ReplaceableUnit" must_cols="子网,网元ID,LDN,对象标识,设备名称" optional=false fallback_cols="子网,网元ID,网元名称,LDN,对象标识,设备名称,用户定义信息,槽位编号,硬件功能,设备功能模式"
 -- @source table=raw_ri_cable         sheet="RiCable"         must_cols="子网,网元ID,LDN,对象标识,上级无线接口,下级无线接口" optional=false
 -- @source table=raw_bp_pool_function sheet="BpPoolFunction"  must_cols="子网,网元ID,LDN,对象标识,目的设备" optional=false
 -- @source table=raw_sector_function  sheet="SectorFunction"  must_cols="子网,网元ID,LDN,对象标识" optional=true fallback_cols="子网,网元ID,网元名称,LDN,对象标识"
--- @source table=raw_nr_cell          sheet="nrCell"          must_cols="subnet_id,meid,tech,bw,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
--- @source table=raw_fdd_lte_cp       sheet="fdd_lte_cp"      must_cols="subnet_id,meid,tech,bw,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
--- @source table=raw_nb_cp            sheet="nb_cp"           must_cols="subnet_id,meid,tech,bw,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_nr_cell          sheet="nrCell"          must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_fdd_lte_cp       sheet="fdd_lte_cp"      must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_nb_cp            sheet="nb_cp"           must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
 -- @source table=raw_bp_cap           sheet="bp_cap"          must_cols="设备名称,支持能力" optional=true fallback_cols="设备名称,支持能力"
+-- @source table=raw_capacity         sheet="capacity"        must_cols="设备功能模式,支持能力" optional=true fallback_cols="设备功能模式,支持能力"
+-- @source table=raw_equip_type       sheet="equip_type"      must_cols="硬件功能,设备类型" optional=true fallback_cols="硬件功能,设备类型"
 
 -- ============================================================================
--- 2. 基础层清洗与复合唯一键构建（子网 + 网元ID 唯一确定网元）
+-- 2. 工具宏 & 基础层清洗（规范化数值型ID后缀 .0，保留小数带宽如 0.18M）
 -- ============================================================================
+
+CREATE OR REPLACE MACRO norm_id(v) AS
+  regexp_replace(TRIM(COALESCE(CAST(v AS VARCHAR), '')), '\.0+$', '');
+
+CREATE OR REPLACE MACRO fmt_bw(v) AS
+  CASE
+    WHEN v IS NULL THEN '0M'
+    WHEN ROUND(CAST(v AS DOUBLE), 3) = FLOOR(ROUND(CAST(v AS DOUBLE), 3))
+      THEN CAST(CAST(ROUND(CAST(v AS DOUBLE), 3) AS BIGINT) AS VARCHAR) || 'M'
+    ELSE TRIM(TRAILING '0' FROM TRIM(TRAILING '.' FROM CAST(ROUND(CAST(v AS DOUBLE), 3) AS VARCHAR))) || 'M'
+  END;
+
+CREATE OR REPLACE MACRO norm_tech_group(v, fallback_tech) AS
+  CASE
+    WHEN UPPER(TRIM(COALESCE(v, ''))) LIKE '%NR%' OR UPPER(TRIM(COALESCE(v, ''))) LIKE '%5G%' THEN 'NR'
+    WHEN UPPER(TRIM(COALESCE(v, ''))) LIKE '%FDL%'
+      OR UPPER(TRIM(COALESCE(v, ''))) LIKE '%FDD%'
+      OR UPPER(TRIM(COALESCE(v, ''))) LIKE '%LTE%'
+      OR UPPER(TRIM(COALESCE(v, ''))) LIKE '%4G%' THEN 'FDL'
+    WHEN UPPER(TRIM(COALESCE(v, ''))) LIKE '%NB%' THEN 'NB'
+    WHEN TRIM(COALESCE(v, '')) <> '' THEN UPPER(TRIM(v))
+    ELSE fallback_tech
+  END;
 
 -- 2.1 网元主表 (ne_id = 子网-网元ID)
 CREATE OR REPLACE TABLE stg_ne AS
 SELECT
-  TRIM("子网") || '-' || TRIM("网元ID") AS ne_id,
-  TRIM("子网") AS subnet_id,
-  TRIM("网元ID") AS meid,
-  COALESCE(NULLIF(TRIM("网元名称"), ''), TRIM("网元ID")) AS ne_name,
+  norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
+  norm_id("子网") AS subnet_id,
+  norm_id("网元ID") AS meid,
+  COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
   _source_file,
   _row_num
 FROM raw_managed_element
-WHERE NULLIF(TRIM("子网"), '') IS NOT NULL
-  AND NULLIF(TRIM("网元ID"), '') IS NOT NULL
+WHERE norm_id("子网") <> ''
+  AND norm_id("网元ID") <> ''
 QUALIFY ROW_NUMBER() OVER (
-  PARTITION BY TRIM("子网"), TRIM("网元ID")
+  PARTITION BY norm_id("子网"), norm_id("网元ID")
   ORDER BY _row_num ASC
 ) = 1;
 
 CREATE INDEX idx_stg_ne_id ON stg_ne (ne_id);
+CREATE INDEX idx_stg_ne_meid ON stg_ne (meid);
 
--- 2.2 设备支持能力字典表 (bp_cap)
+-- 2.2 设备类型映射表 (equip_type: 硬件功能 -> 设备类型)
+CREATE OR REPLACE TABLE stg_equip_type AS
+SELECT
+  TRIM("硬件功能") AS hw_func,
+  TRIM("设备类型") AS equip_type,
+  _source_file,
+  _row_num
+FROM raw_equip_type
+WHERE NULLIF(TRIM("硬件功能"), '') IS NOT NULL
+  AND NULLIF(TRIM("设备类型"), '') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("硬件功能") ORDER BY _row_num ASC) = 1;
+
+CREATE INDEX idx_stg_equip_type_func ON stg_equip_type (hw_func);
+
+-- 2.3 设备功能模式多制式支持能力表 (capacity: 支持能力格式如 NR_10_100;FDL_4_20;NB_3_0.18)
+CREATE OR REPLACE TABLE stg_capacity_raw AS
+SELECT
+  TRIM("设备功能模式") AS func_mode,
+  TRIM("支持能力") AS cap_spec_raw,
+  _source_file,
+  _row_num
+FROM raw_capacity
+WHERE NULLIF(TRIM("设备功能模式"), '') IS NOT NULL
+  AND NULLIF(TRIM("支持能力"), '') IS NOT NULL
+QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("设备功能模式") ORDER BY _row_num ASC) = 1;
+
+CREATE OR REPLACE TABLE stg_capacity_rat AS
+WITH split_tok AS (
+  SELECT
+    c.func_mode,
+    c.cap_spec_raw,
+    TRIM(tok) AS tok_str
+  FROM stg_capacity_raw c,
+  UNNEST(string_split(c.cap_spec_raw, ';')) AS t(tok)
+  WHERE NULLIF(TRIM(tok), '') IS NOT NULL
+),
+parsed AS (
+  SELECT
+    func_mode,
+    cap_spec_raw,
+    tok_str,
+    CASE
+      WHEN strpos(tok_str, '_') > 0 THEN norm_tech_group(split_part(tok_str, '_', 1), 'ALL')
+      ELSE 'ALL'
+    END AS tech_group,
+    CASE
+      WHEN strpos(tok_str, '_') > 0
+        THEN COALESCE(TRY_CAST(TRIM(split_part(tok_str, '_', 2)) AS INTEGER), 0)
+      ELSE 0
+    END AS max_carriers,
+    CASE
+      WHEN strpos(tok_str, '_') > 0
+        THEN COALESCE(TRY_CAST(regexp_extract(TRIM(split_part(tok_str, '_', 3)), '([0-9]+(?:\.[0-9]+)?)', 1) AS DOUBLE), 0)
+      ELSE COALESCE(TRY_CAST(regexp_extract(tok_str, '([0-9]+(?:\.[0-9]+)?)', 1) AS DOUBLE), 0)
+    END AS max_per_bw_m
+  FROM split_tok
+)
+SELECT
+  func_mode,
+  tech_group,
+  SUM(max_carriers) AS max_carriers,
+  MAX(max_per_bw_m) AS max_per_bw_m,
+  ROUND(SUM(
+    CASE
+      WHEN max_carriers > 0 THEN max_carriers * max_per_bw_m
+      ELSE max_per_bw_m
+    END
+  ), 4) AS max_total_bw_m
+FROM parsed
+GROUP BY func_mode, tech_group;
+
+CREATE INDEX idx_stg_capacity_rat ON stg_capacity_rat (func_mode, tech_group);
+
+-- 兼容旧版 bp_cap 字典（作为单板无 capacity 映射时的兜底）
 CREATE OR REPLACE TABLE stg_bp_cap AS
 SELECT
   TRIM("设备名称") AS device_name,
@@ -54,36 +153,36 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("设备名称") ORDER BY _row_num A
 
 CREATE INDEX idx_stg_bp_cap_name ON stg_bp_cap (device_name);
 
--- 2.3 扇区信息清洗表 (SectorFunction)
+-- 2.4 扇区信息清洗表 (SectorFunction)
 CREATE OR REPLACE TABLE stg_sectors AS
 SELECT
-  TRIM("子网") || '-' || TRIM("网元ID") AS ne_id,
+  norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
   TRIM("对象标识") AS sector_id,
   TRIM("LDN") AS ldn,
   _source_file,
   _row_num
 FROM raw_sector_function
-WHERE NULLIF(TRIM("网元ID"), '') IS NOT NULL
+WHERE norm_id("网元ID") <> ''
   AND NULLIF(TRIM("对象标识"), '') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (
-  PARTITION BY TRIM("子网") || '-' || TRIM("网元ID"), TRIM("对象标识")
+  PARTITION BY norm_id("子网") || '-' || norm_id("网元ID"), TRIM("对象标识")
   ORDER BY _row_num ASC
 ) = 1;
 
--- 2.4 基带资源与目的设备展开表 (BpPoolFunction，支持单板及分号分隔的多板池)
+-- 2.5 基带资源与目的设备展开表 (BpPoolFunction)
 CREATE OR REPLACE TABLE stg_bp_pool_raw AS
 SELECT
-  TRIM("子网") || '-' || TRIM("网元ID") AS ne_id,
+  norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
   TRIM("对象标识") AS bp_key,
   TRIM("LDN") AS ldn,
   TRIM("目的设备") AS target_devices_raw,
   _source_file,
   _row_num
 FROM raw_bp_pool_function
-WHERE NULLIF(TRIM("网元ID"), '') IS NOT NULL
+WHERE norm_id("网元ID") <> ''
   AND NULLIF(TRIM("对象标识"), '') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (
-  PARTITION BY TRIM("子网") || '-' || TRIM("网元ID"), TRIM("对象标识")
+  PARTITION BY norm_id("子网") || '-' || norm_id("网元ID"), TRIM("对象标识")
   ORDER BY _row_num ASC
 ) = 1;
 
@@ -113,10 +212,10 @@ FROM split_devs s;
 CREATE INDEX idx_bp_board_map_key ON stg_bp_board_map (ne_id, bp_key);
 CREATE INDEX idx_bp_board_map_bid ON stg_bp_board_map (ne_id, board_id);
 
--- 2.5 物理光路解析表 (RiCable: 解析 上级无线接口 / 下级无线接口 的 ReplaceableUnit 与 RiPort)
+-- 2.6 物理光路解析表 (RiCable)
 CREATE OR REPLACE TABLE stg_ri_cable AS
 SELECT
-  TRIM("子网") || '-' || TRIM("网元ID") AS ne_id,
+  norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
   TRIM("对象标识") AS cable_id,
   TRIM("LDN") AS ldn,
   TRIM("上级无线接口") AS upper_iface,
@@ -140,43 +239,68 @@ SELECT
   _source_file,
   _row_num
 FROM raw_ri_cable
-WHERE NULLIF(TRIM("网元ID"), '') IS NOT NULL
+WHERE norm_id("网元ID") <> ''
   AND NULLIF(TRIM("对象标识"), '') IS NOT NULL
 QUALIFY ROW_NUMBER() OVER (
-  PARTITION BY TRIM("子网") || '-' || TRIM("网元ID"), TRIM("对象标识")
+  PARTITION BY norm_id("子网") || '-' || norm_id("网元ID"), TRIM("对象标识")
   ORDER BY _row_num ASC
 ) = 1;
 
 CREATE INDEX idx_ri_cable_src ON stg_ri_cable (ne_id, source_node);
 CREATE INDEX idx_ri_cable_tgt ON stg_ri_cable (ne_id, target_node);
 
--- 2.6 可替换单元清洗与硬件角色分类表 (ReplaceableUnit)
+-- 2.7 可替换单元清洗与硬件角色分类表 (ReplaceableUnit)
 CREATE OR REPLACE TABLE stg_units AS
 WITH base_ru AS (
   SELECT
-    TRIM("子网") || '-' || TRIM("网元ID") AS ne_id,
-    TRIM("子网") AS subnet_id,
-    TRIM("网元ID") AS meid,
+    norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
+    norm_id("子网") AS subnet_id,
+    norm_id("网元ID") AS meid,
     TRIM("LDN") AS ldn,
     TRIM("对象标识") AS obj_id,
     TRIM("设备名称") AS device_name,
     COALESCE(NULLIF(TRIM("用户定义信息"), ''), '') AS user_label,
     COALESCE(NULLIF(TRIM("槽位编号"), ''), '') AS slot_no,
+    COALESCE(NULLIF(TRIM("硬件功能"), ''), '') AS hw_func,
+    COALESCE(NULLIF(TRIM("设备功能模式"), ''), '') AS func_mode,
     _source_file,
     _row_num
   FROM raw_replaceable_unit
-  WHERE NULLIF(TRIM("网元ID"), '') IS NOT NULL
+  WHERE norm_id("网元ID") <> ''
     AND NULLIF(TRIM("对象标识"), '') IS NOT NULL
   QUALIFY ROW_NUMBER() OVER (
-    PARTITION BY TRIM("子网") || '-' || TRIM("网元ID"), TRIM("对象标识")
+    PARTITION BY norm_id("子网") || '-' || norm_id("网元ID"), TRIM("对象标识")
     ORDER BY _row_num ASC
   ) = 1
+),
+cap_totals AS (
+  SELECT
+    func_mode,
+    ROUND(SUM(max_total_bw_m), 4) AS total_cap_m,
+    string_agg(
+      CASE
+        WHEN max_carriers > 0 THEN tech_group || ':' || CAST(max_carriers AS VARCHAR) || '×' || fmt_bw(max_per_bw_m)
+        ELSE fmt_bw(max_total_bw_m)
+      END,
+      ' / ' ORDER BY tech_group
+    ) AS cap_summary_label
+  FROM stg_capacity_rat
+  GROUP BY func_mode
 ),
 unit_flags AS (
   SELECT
     r.*,
-    COALESCE(c.cap_m, 0) AS cap_m,
-    (c.device_name IS NOT NULL) AS has_cap_entry,
+    COALESCE(ct.total_cap_m, bc.cap_m, 0) AS cap_m,
+    COALESCE(ct.cap_summary_label, CASE WHEN bc.cap_m > 0 THEN fmt_bw(bc.cap_m) ELSE '' END) AS cap_summary_label,
+    COALESCE(cr.cap_spec_raw, '') AS cap_spec_raw,
+    (ct.func_mode IS NOT NULL) AS has_capacity_mode,
+    (ct.func_mode IS NOT NULL OR bc.device_name IS NOT NULL) AS has_cap_entry,
+    CASE
+      WHEN ct.func_mode IS NOT NULL THEN 'capacity(设备功能模式)'
+      WHEN bc.device_name IS NOT NULL THEN 'bp_cap(设备名称)'
+      ELSE '未匹配'
+    END AS cap_source,
+    COALESCE(et.equip_type, '') AS mapped_equip_type,
     EXISTS (
       SELECT 1 FROM stg_bp_board_map bm
       WHERE bm.ne_id = r.ne_id AND bm.board_id = r.obj_id
@@ -190,13 +314,16 @@ unit_flags AS (
       WHERE f.ne_id = r.ne_id AND f.target_node = r.obj_id
     ) AS has_uplink_fiber
   FROM base_ru r
-  LEFT JOIN stg_bp_cap c ON c.device_name = r.device_name
+  LEFT JOIN cap_totals ct ON ct.func_mode = r.func_mode AND r.func_mode <> ''
+  LEFT JOIN stg_capacity_raw cr ON cr.func_mode = r.func_mode AND r.func_mode <> ''
+  LEFT JOIN stg_bp_cap bc ON bc.device_name = r.device_name
+  LEFT JOIN stg_equip_type et ON et.hw_func = r.hw_func AND r.hw_func <> ''
 )
 SELECT
   u.*,
-  -- 机框单板判定：含槽位编号且属于基带板/参与基带池/具备光口下联
   (
-    (u.slot_no <> '' AND (
+    UPPER(u.mapped_equip_type) IN ('BBU', 'VBP', 'BBP', '基带板')
+    OR (u.slot_no <> '' AND UPPER(u.mapped_equip_type) NOT IN ('VSW', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板') AND (
       u.in_bp_pool
       OR u.has_downlink_fiber
       OR UPPER(u.obj_id) LIKE 'VBP%'
@@ -206,18 +333,26 @@ SELECT
     ))
     OR (u.in_bp_pool AND NOT u.has_uplink_fiber)
   ) AS is_board,
-  -- 其他非基带机框单板（如主控/电源/风扇，不干扰射频拓扑）
   (
-    u.slot_no <> ''
-    AND NOT u.in_bp_pool
-    AND NOT u.has_downlink_fiber
-    AND NOT u.has_uplink_fiber
-    AND UPPER(u.obj_id) NOT LIKE 'VBP%'
-    AND UPPER(u.obj_id) NOT LIKE 'BBP%'
-    AND UPPER(u.device_name) NOT LIKE '%VBP%'
-    AND UPPER(u.device_name) NOT LIKE '%BBP%'
+    UPPER(u.mapped_equip_type) IN ('VSW', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板')
+    OR (
+      u.slot_no <> ''
+      AND UPPER(u.mapped_equip_type) NOT IN ('BBU', 'VBP', 'BBP', '基带板')
+      AND NOT u.in_bp_pool
+      AND NOT u.has_downlink_fiber
+      AND NOT u.has_uplink_fiber
+      AND UPPER(u.obj_id) NOT LIKE 'VBP%'
+      AND UPPER(u.obj_id) NOT LIKE 'BBP%'
+      AND UPPER(u.device_name) NOT LIKE '%VBP%'
+      AND UPPER(u.device_name) NOT LIKE '%BBP%'
+    )
   ) AS is_non_rf_shelf_card,
   CASE
+    WHEN u.mapped_equip_type <> '' THEN
+      CASE
+        WHEN UPPER(u.mapped_equip_type) IN ('AAU', 'RRU', 'PB', 'PRRU') THEN UPPER(u.mapped_equip_type)
+        ELSE u.mapped_equip_type
+      END
     WHEN UPPER(u.obj_id) LIKE 'PB%' OR UPPER(u.device_name) LIKE '%PB%' OR UPPER(u.device_name) LIKE '%RHUB%' OR UPPER(u.user_label) LIKE '%PB%'
       THEN 'PB'
     WHEN UPPER(u.obj_id) LIKE 'PRRU%' OR UPPER(u.device_name) LIKE '%PRRU%' OR UPPER(u.device_name) LIKE '%QCELL%' OR UPPER(u.user_label) LIKE '%PRRU%' OR UPPER(u.user_label) LIKE '%室分头端%'
@@ -230,7 +365,7 @@ FROM unit_flags u;
 
 CREATE INDEX idx_stg_units_key ON stg_units (ne_id, obj_id);
 
--- 2.7 递归解析物理光路级联跳数 (hop_no) 与每个射频单元最终归属的物理基带板 (phy_board_id)
+-- 2.8 递归解析物理光路级联跳数 (hop_no) 与每个射频单元最终归属的物理基带板 (phy_board_id)
 CREATE OR REPLACE TABLE stg_rf_phy_path AS
 WITH RECURSIVE walk AS (
   SELECT
@@ -280,14 +415,14 @@ GROUP BY ne_id, target_node;
 
 CREATE INDEX idx_rf_root_board ON stg_rf_root_board (ne_id, rf_id);
 
--- 二次修正：若某个节点挂在 PB 下面且未被标记为 PB，则归类为 PRRU
+-- 二次修正：若某个节点未通过 equip_type 显式映射且挂在 PB 下面，则归类为 PRRU
 CREATE OR REPLACE TABLE stg_rf_units_norm AS
 SELECT
   u.ne_id,
   u.ldn,
   u.obj_id AS rf_id,
   CASE
-    WHEN u.rf_unit_type = 'RRU' AND EXISTS (
+    WHEN u.mapped_equip_type = '' AND u.rf_unit_type = 'RRU' AND EXISTS (
       SELECT 1
       FROM stg_ri_cable f
       INNER JOIN stg_units parent_u
@@ -299,8 +434,8 @@ SELECT
   u.device_name,
   COALESCE(NULLIF(u.user_label, ''), u.obj_id) AS label,
   u.user_label,
-  u.cap_m,
-  u.has_cap_entry,
+  u.hw_func,
+  u.func_mode,
   u.has_uplink_fiber,
   rb.phy_board_id,
   u._source_file,
@@ -312,80 +447,138 @@ WHERE NOT u.is_board AND NOT u.is_non_rf_shelf_card;
 
 CREATE INDEX idx_rf_units_norm ON stg_rf_units_norm (ne_id, rf_id);
 
--- 2.8 合并三制式载波表 (nrCell + fdd_lte_cp + nb_cp)
+-- ============================================================================
+-- 2.9 合并三制式载波表 (nrCell + fdd_lte_cp + nb_cp)
+-- 使用显式列投影防止列序差异，且绝不因 FDD-LTE / NB 的 NRPhysicalCellDUId 为空而丢弃行
+-- ============================================================================
 CREATE OR REPLACE TABLE stg_all_carriers AS
 WITH union_raw AS (
-  SELECT 'NR' AS default_tech, * FROM raw_nr_cell
+  SELECT
+    'NR' AS default_tech,
+    subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    EUtranCellFDDId, cellLocalId, cellId, cell_id,
+    rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
+  FROM raw_nr_cell
   UNION ALL
-  SELECT 'FDD-LTE' AS default_tech, * FROM raw_fdd_lte_cp
+  SELECT
+    'FDL' AS default_tech,
+    subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    EUtranCellFDDId, cellLocalId, cellId, cell_id,
+    rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
+  FROM raw_fdd_lte_cp
   UNION ALL
-  SELECT 'NB-IoT' AS default_tech, * FROM raw_nb_cp
+  SELECT
+    'NB' AS default_tech,
+    subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    EUtranCellFDDId, cellLocalId, cellId, cell_id,
+    rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
+  FROM raw_nb_cp
+),
+ne_fallback AS (
+  -- 若某些载波表缺少 subnet_id，则在 meid 唯一时自动补齐所属子网
+  SELECT meid, MIN(subnet_id) AS fallback_subnet_id
+  FROM stg_ne
+  GROUP BY meid
+  HAVING COUNT(*) = 1
 ),
 cleaned AS (
   SELECT
-    TRIM(subnet_id) || '-' || TRIM(meid) AS ne_id,
-    TRIM(subnet_id) AS subnet_id,
-    TRIM(meid) AS meid,
-    TRIM(COALESCE(g_or_eNBId, '')) AS g_or_enb_id,
-    COALESCE(NULLIF(TRIM(tech), ''), default_tech) AS tech,
+    COALESCE(NULLIF(norm_id(u.subnet_id), ''), nf.fallback_subnet_id, '') || '-' || norm_id(u.meid) AS ne_id,
+    COALESCE(NULLIF(norm_id(u.subnet_id), ''), nf.fallback_subnet_id, '') AS subnet_id,
+    norm_id(u.meid) AS meid,
+    TRIM(COALESCE(u.g_or_eNBId, '')) AS g_or_enb_id,
+    COALESCE(NULLIF(TRIM(u.tech), ''), u.default_tech) AS tech,
+    norm_tech_group(u.tech, u.default_tech) AS tech_group,
     COALESCE(
-      TRY_CAST(regexp_extract(TRIM(COALESCE(bw, '')), '([0-9]+(?:\.[0-9]+)?)', 1) AS DOUBLE),
+      TRY_CAST(regexp_extract(TRIM(COALESCE(u.bw, '')), '([0-9]+(?:\.[0-9]+)?)', 1) AS DOUBLE),
       0
     ) AS bw_m,
-    TRIM(COALESCE(cell_frequency, '')) AS cell_frequency,
-    TRIM(COALESCE(cell_frequencyBandList, '')) AS freq_band,
-    COALESCE(NULLIF(TRIM(cell_userLabel), ''), TRIM(NRPhysicalCellDUId)) AS cell_user_label,
-    TRIM(COALESCE(NRPhysicalCellDUId, '')) AS phys_cell_id,
-    TRIM(COALESCE(NRCarrierId, '0')) AS carrier_id,
-    TRIM(COALESCE(rru_key, '')) AS rru_key_raw,
-    TRIM(COALESCE(bp_key, '')) AS bp_key,
-    TRIM(COALESCE(bp_slot, '')) AS bp_slot,
-    TRIM(COALESCE(bp_name, '')) AS bp_name,
-    TRIM(COALESCE(cellPlmn, '')) AS cell_plmn,
-    _source_file,
-    _row_num
-  FROM union_raw
-  WHERE NULLIF(TRIM(meid), '') IS NOT NULL
-    AND NULLIF(TRIM(NRPhysicalCellDUId), '') IS NOT NULL
+    TRIM(COALESCE(u.cell_frequency, '')) AS cell_frequency,
+    TRIM(COALESCE(u.cell_frequencyBandList, '')) AS freq_band,
+    COALESCE(
+      NULLIF(TRIM(u.cell_userLabel), ''),
+      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
+      NULLIF(TRIM(u.EUtranCellFDDId), ''),
+      NULLIF(TRIM(u.cellLocalId), ''),
+      NULLIF(TRIM(u.cellId), ''),
+      NULLIF(TRIM(u.cell_id), ''),
+      u.default_tech || '_ROW_' || CAST(u._row_num AS VARCHAR)
+    ) AS cell_user_label,
+    -- 保留显式物理小区 ID（用于多载波超级小区聚合）；若缺失则退回唯一行标识避免误合并
+    COALESCE(
+      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
+      NULLIF(TRIM(u.EUtranCellFDDId), ''),
+      NULLIF(TRIM(u.cellLocalId), ''),
+      NULLIF(TRIM(u.cellId), ''),
+      NULLIF(TRIM(u.cell_id), '')
+    ) AS explicit_cell_id,
+    COALESCE(
+      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
+      NULLIF(TRIM(u.EUtranCellFDDId), ''),
+      NULLIF(TRIM(u.cellLocalId), ''),
+      NULLIF(TRIM(u.cellId), ''),
+      NULLIF(TRIM(u.cell_id), ''),
+      'ROW_' || CAST(u._row_num AS VARCHAR)
+    ) AS phys_cell_id,
+    COALESCE(NULLIF(TRIM(u.NRCarrierId), ''), '0') AS carrier_id,
+    TRIM(COALESCE(u.rru_key, '')) AS rru_key_raw,
+    TRIM(COALESCE(u.bp_key, '')) AS bp_key,
+    TRIM(COALESCE(u.bp_slot, '')) AS bp_slot,
+    TRIM(COALESCE(u.bp_name, '')) AS bp_name,
+    TRIM(COALESCE(u.cellPlmn, '')) AS cell_plmn,
+    u._source_file,
+    u._row_num
+  FROM union_raw u
+  LEFT JOIN ne_fallback nf ON nf.meid = norm_id(u.meid)
+  WHERE norm_id(u.meid) <> ''
 ),
 ranked AS (
   SELECT
     c.*,
-    COUNT(*) OVER (PARTITION BY c.ne_id, c.tech, c.phys_cell_id) AS carrier_cnt_in_cell,
+    CASE
+      WHEN c.explicit_cell_id IS NOT NULL
+        THEN COUNT(*) OVER (PARTITION BY c.ne_id, c.tech_group, c.explicit_cell_id)
+      ELSE 1
+    END AS carrier_cnt_in_cell,
     ROW_NUMBER() OVER (
-      PARTITION BY c.ne_id, c.tech, c.phys_cell_id
+      PARTITION BY c.ne_id, c.tech_group, c.phys_cell_id
       ORDER BY TRY_CAST(c.carrier_id AS INTEGER) NULLS LAST, c.carrier_id, c._row_num
     ) AS carrier_seq
   FROM cleaned c
 )
 SELECT
   r.*,
-  r.tech || '_' || r.phys_cell_id || '_C' || r.carrier_id || '_' || CAST(r.carrier_seq AS VARCHAR) AS cell_uid,
+  r.tech_group || '_' || r.phys_cell_id || '_C' || r.carrier_id || '_' || CAST(r.carrier_seq AS VARCHAR) || '_' || CAST(r._row_num AS VARCHAR) AS cell_uid,
   CASE
-    WHEN r.carrier_cnt_in_cell > 1 THEN r.tech || '_SC_' || r.phys_cell_id
+    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1
+      THEN r.tech_group || '_SC_' || r.explicit_cell_id
     ELSE NULL
   END AS super_cell_id,
   CASE
-    WHEN r.carrier_cnt_in_cell > 1
-      THEN r.cell_user_label || ' [' || r.tech || ' 超级小区 · ID=' || r.phys_cell_id || ']'
+    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1
+      THEN r.cell_user_label || ' [' || r.tech || ' 超级小区 · ID=' || r.explicit_cell_id || ']'
     ELSE NULL
   END AS super_cell_name,
   CASE
-    WHEN r.carrier_cnt_in_cell > 1 AND r.carrier_seq = 1 THEN 'PRIMARY'
-    WHEN r.carrier_cnt_in_cell > 1 THEN 'SECONDARY'
+    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1 AND r.carrier_seq = 1 THEN 'PRIMARY'
+    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1 THEN 'SECONDARY'
     ELSE 'NONE'
   END AS super_role
 FROM ranked r;
 
 CREATE INDEX idx_carriers_ne ON stg_all_carriers (ne_id, cell_uid);
 
--- 2.9 展开载波 -> 射频单元 M:N 桥接表 (拆分 rru_key 如 "206;211;216")
+-- 2.10 展开载波 -> 射频单元 M:N 桥接表 (拆分 rru_key 如 "206;211;216")
 CREATE OR REPLACE TABLE stg_carrier_rf_bridge AS
 SELECT DISTINCT
   c.ne_id,
   c.cell_uid,
   c.bw_m,
   c.tech,
+  c.tech_group,
   c.phys_cell_id,
   c.carrier_id,
   c.cell_user_label,
@@ -404,10 +597,86 @@ CREATE INDEX idx_carrier_rf_bridge_rf ON stg_carrier_rf_bridge (ne_id, rf_id);
 CREATE INDEX idx_carrier_rf_bridge_cell ON stg_carrier_rf_bridge (ne_id, cell_uid);
 
 -- ============================================================================
--- 3. 静态容量核算层（基于 bp_cap：区分单板资源与多板基带池）
+-- 3. BBU 单板与基带池按制式静态容量核算层（射频单元不做容量核查）
 -- ============================================================================
 
--- 3.1 每个 BpPoolFunction 的聚合支持能力与已配置载波总带宽
+-- 3.1 每个 BpPoolFunction 按制式的聚合支持能力 vs 已配置载波数与总带宽
+CREATE OR REPLACE TABLE stg_bp_pool_rat_cap AS
+WITH pool_cap_by_rat AS (
+  SELECT
+    bm.ne_id,
+    bm.bp_key,
+    cr.tech_group,
+    SUM(cr.max_carriers) AS max_carriers,
+    MAX(cr.max_per_bw_m) AS max_per_bw_m,
+    ROUND(SUM(cr.max_total_bw_m), 4) AS max_total_bw_m
+  FROM stg_bp_board_map bm
+  INNER JOIN stg_units u
+    ON u.ne_id = bm.ne_id AND u.obj_id = bm.board_id AND u.is_board
+  INNER JOIN stg_capacity_rat cr
+    ON cr.func_mode = u.func_mode
+  GROUP BY bm.ne_id, bm.bp_key, cr.tech_group
+),
+pool_cfg_by_rat AS (
+  SELECT
+    ne_id,
+    bp_key,
+    tech_group,
+    COUNT(*) AS cfg_carriers,
+    ROUND(SUM(bw_m), 4) AS cfg_bw_m,
+    MAX(bw_m) AS max_cfg_single_bw_m
+  FROM stg_all_carriers
+  WHERE bp_key <> ''
+  GROUP BY ne_id, bp_key, tech_group
+),
+all_keys AS (
+  SELECT ne_id, bp_key, tech_group FROM pool_cap_by_rat
+  UNION
+  SELECT ne_id, bp_key, tech_group FROM pool_cfg_by_rat
+),
+pool_has_mode_cap AS (
+  SELECT DISTINCT ne_id, bp_key
+  FROM pool_cap_by_rat
+  WHERE tech_group <> 'ALL'
+)
+SELECT
+  k.ne_id,
+  k.bp_key,
+  k.tech_group,
+  COALESCE(cfg.cfg_carriers, 0) AS cfg_carriers,
+  COALESCE(cfg.cfg_bw_m, 0) AS cfg_bw_m,
+  COALESCE(cfg.max_cfg_single_bw_m, 0) AS max_cfg_single_bw_m,
+  cap.max_carriers,
+  cap.max_per_bw_m,
+  cap.max_total_bw_m,
+  CASE
+    WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0
+      THEN CAST(cap.max_carriers AS VARCHAR) || '×' || fmt_bw(cap.max_per_bw_m)
+    WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0
+      THEN fmt_bw(cap.max_total_bw_m)
+    WHEN pmc.bp_key IS NOT NULL THEN '不支持'
+    ELSE '未配置能力'
+  END AS cap_spec_label,
+  CASE
+    WHEN pmc.bp_key IS NOT NULL AND COALESCE(cfg.cfg_carriers, 0) > 0 AND cap.tech_group IS NULL THEN TRUE
+    WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0 AND COALESCE(cfg.cfg_carriers, 0) > cap.max_carriers THEN TRUE
+    WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0 AND COALESCE(cfg.cfg_bw_m, 0) > cap.max_total_bw_m + 0.001 THEN TRUE
+    WHEN cap.max_per_bw_m IS NOT NULL AND cap.max_per_bw_m > 0 AND COALESCE(cfg.max_cfg_single_bw_m, 0) > cap.max_per_bw_m + 0.001 THEN TRUE
+    ELSE FALSE
+  END AS is_over,
+  CASE
+    WHEN pmc.bp_key IS NOT NULL AND COALESCE(cfg.cfg_carriers, 0) > 0 AND cap.tech_group IS NULL THEN 1.5
+    ELSE GREATEST(
+      CASE WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0 THEN ROUND(COALESCE(cfg.cfg_carriers, 0) * 1.0 / cap.max_carriers, 4) ELSE 0 END,
+      CASE WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0 THEN ROUND(COALESCE(cfg.cfg_bw_m, 0) / cap.max_total_bw_m, 4) ELSE 0 END
+    )
+  END AS ratio
+FROM all_keys k
+LEFT JOIN pool_cap_by_rat cap ON cap.ne_id = k.ne_id AND cap.bp_key = k.bp_key AND cap.tech_group = k.tech_group
+LEFT JOIN pool_cfg_by_rat cfg ON cfg.ne_id = k.ne_id AND cfg.bp_key = k.bp_key AND cfg.tech_group = k.tech_group
+LEFT JOIN pool_has_mode_cap pmc ON pmc.ne_id = k.ne_id AND pmc.bp_key = k.bp_key;
+
+-- 3.2 每个 BpPoolFunction 汇总核算
 CREATE OR REPLACE TABLE stg_bp_pool_cap AS
 WITH bp_hw_cap AS (
   SELECT
@@ -416,10 +685,10 @@ WITH bp_hw_cap AS (
     MAX(bm.ldn) AS ldn,
     MAX(bm.target_devices_raw) AS target_devices_raw,
     COUNT(DISTINCT bm.board_id) AS member_board_count,
-    COALESCE(SUM(u.cap_m), 0) AS total_cap_m,
+    ROUND(COALESCE(SUM(u.cap_m), 0), 4) AS total_cap_m,
     list(bm.board_id ORDER BY TRY_CAST(u.slot_no AS INTEGER) NULLS LAST, bm.board_id) AS member_board_ids,
     string_agg(
-      bm.board_id || COALESCE('(' || NULLIF(u.device_name, '') || ' ' || CAST(CAST(u.cap_m AS INTEGER) AS VARCHAR) || 'M)', ''),
+      bm.board_id || COALESCE('(' || NULLIF(u.device_name, '') || CASE WHEN u.cap_m > 0 THEN ' ' || fmt_bw(u.cap_m) ELSE '' END || ')', ''),
       ' + ' ORDER BY TRY_CAST(u.slot_no AS INTEGER) NULLS LAST, bm.board_id
     ) AS member_desc,
     MAX(bm._source_file) AS _source_file,
@@ -434,9 +703,37 @@ bp_carrier_bw AS (
     ne_id,
     bp_key,
     COUNT(*) AS carrier_cnt,
-    COALESCE(SUM(bw_m), 0) AS cfg_m
+    ROUND(COALESCE(SUM(bw_m), 0), 4) AS cfg_m
   FROM stg_all_carriers
   WHERE bp_key <> ''
+  GROUP BY ne_id, bp_key
+),
+bp_rat_agg AS (
+  SELECT
+    ne_id,
+    bp_key,
+    BOOL_OR(is_over) AS any_rat_over,
+    MAX(ratio) AS max_rat_ratio,
+    string_agg(
+      tech_group || ':' || CAST(cfg_carriers AS VARCHAR) || '载/' || fmt_bw(cfg_bw_m) || ' (限' || cap_spec_label || ')',
+      ' ; ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
+    ) AS rat_summary_text,
+    to_json(list(
+      json_object(
+        'tech', tech_group,
+        'label', tech_group,
+        'cfg_carriers', cfg_carriers,
+        'cfg_bw_m', cfg_bw_m,
+        'cfg_bw_label', fmt_bw(cfg_bw_m),
+        'max_carriers', max_carriers,
+        'max_per_bw_m', max_per_bw_m,
+        'max_total_bw_m', max_total_bw_m,
+        'cap_spec_label', cap_spec_label,
+        'is_over', is_over,
+        'ratio', ratio
+      ) ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
+    )) AS rat_capacities_json
+  FROM stg_bp_pool_rat_cap
   GROUP BY ne_id, bp_key
 )
 SELECT
@@ -451,16 +748,121 @@ SELECT
   COALESCE(cb.carrier_cnt, 0) AS carrier_cnt,
   COALESCE(cb.cfg_m, 0) AS cfg_m,
   CASE
+    WHEN COALESCE(ra.any_rat_over, FALSE) THEN GREATEST(COALESCE(ra.max_rat_ratio, 1.01), 1.01)
     WHEN h.total_cap_m > 0 THEN ROUND(COALESCE(cb.cfg_m, 0) / h.total_cap_m, 4)
-    ELSE 0
+    ELSE COALESCE(ra.max_rat_ratio, 0)
   END AS cfg_ratio,
+  COALESCE(ra.any_rat_over, h.total_cap_m > 0 AND COALESCE(cb.cfg_m, 0) > h.total_cap_m + 0.001) AS is_over,
+  COALESCE(ra.rat_summary_text, '') AS rat_summary_text,
+  COALESCE(ra.rat_capacities_json, json_array()) AS rat_capacities_json,
   h._source_file,
   h._row_num
 FROM bp_hw_cap h
-LEFT JOIN bp_carrier_bw cb
-  ON cb.ne_id = h.ne_id AND cb.bp_key = h.bp_key;
+LEFT JOIN bp_carrier_bw cb ON cb.ne_id = h.ne_id AND cb.bp_key = h.bp_key
+LEFT JOIN bp_rat_agg ra ON ra.ne_id = h.ne_id AND ra.bp_key = h.bp_key;
 
--- 3.2 单板归属主池（优先归属多板基带池，以便画布渲染虚线池容器）与按能力分摊核算
+-- 3.3 每块 BBU 单板按制式的当前配置载波数/带宽 vs 单板支持能力
+CREATE OR REPLACE TABLE stg_board_rat_cap AS
+WITH board_cap_by_rat AS (
+  SELECT
+    u.ne_id,
+    u.obj_id AS board_id,
+    cr.tech_group,
+    cr.max_carriers,
+    cr.max_per_bw_m,
+    cr.max_total_bw_m
+  FROM stg_units u
+  INNER JOIN stg_capacity_rat cr ON cr.func_mode = u.func_mode
+  WHERE u.is_board
+),
+board_carriers_dedup AS (
+  SELECT DISTINCT
+    bm.ne_id,
+    bm.board_id,
+    c.cell_uid,
+    c.tech_group,
+    c.bw_m,
+    (bm.member_board_count >= 2) AS is_pooled_carrier
+  FROM stg_bp_board_map bm
+  INNER JOIN stg_all_carriers c
+    ON c.ne_id = bm.ne_id AND c.bp_key = bm.bp_key
+),
+board_cfg_by_rat AS (
+  SELECT
+    ne_id,
+    board_id,
+    tech_group,
+    COUNT(*) AS cfg_carriers,
+    ROUND(SUM(bw_m), 4) AS cfg_bw_m,
+    MAX(bw_m) AS max_cfg_single_bw_m,
+    BOOL_OR(is_pooled_carrier) AS is_pooled
+  FROM board_carriers_dedup
+  GROUP BY ne_id, board_id, tech_group
+),
+board_pool_rat_over AS (
+  SELECT
+    bm.ne_id,
+    bm.board_id,
+    prc.tech_group,
+    BOOL_OR(prc.is_over) AS pool_rat_over,
+    MAX(prc.ratio) AS pool_rat_ratio
+  FROM stg_bp_board_map bm
+  INNER JOIN stg_bp_pool_rat_cap prc
+    ON prc.ne_id = bm.ne_id AND prc.bp_key = bm.bp_key
+  GROUP BY bm.ne_id, bm.board_id, prc.tech_group
+),
+all_keys AS (
+  SELECT ne_id, board_id, tech_group FROM board_cap_by_rat
+  UNION
+  SELECT ne_id, board_id, tech_group FROM board_cfg_by_rat
+),
+board_has_mode_cap AS (
+  SELECT DISTINCT ne_id, board_id
+  FROM board_cap_by_rat
+  WHERE tech_group <> 'ALL'
+)
+SELECT
+  k.ne_id,
+  k.board_id,
+  k.tech_group,
+  COALESCE(cfg.cfg_carriers, 0) AS cfg_carriers,
+  COALESCE(cfg.cfg_bw_m, 0) AS cfg_bw_m,
+  cap.max_carriers,
+  cap.max_per_bw_m,
+  cap.max_total_bw_m,
+  COALESCE(cfg.is_pooled, FALSE) AS is_pooled,
+  CASE
+    WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0
+      THEN CAST(cap.max_carriers AS VARCHAR) || '×' || fmt_bw(cap.max_per_bw_m)
+    WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0
+      THEN fmt_bw(cap.max_total_bw_m)
+    WHEN bmc.board_id IS NOT NULL THEN '不支持'
+    ELSE '未配置能力'
+  END AS cap_spec_label,
+  -- 若为多板池承载，按基带池聚合能力判断是否超配；若为单板独立承载，按单板自身能力判断
+  CASE
+    WHEN COALESCE(cfg.is_pooled, FALSE) THEN COALESCE(pro.pool_rat_over, FALSE)
+    WHEN bmc.board_id IS NOT NULL AND COALESCE(cfg.cfg_carriers, 0) > 0 AND cap.tech_group IS NULL THEN TRUE
+    WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0 AND COALESCE(cfg.cfg_carriers, 0) > cap.max_carriers THEN TRUE
+    WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0 AND COALESCE(cfg.cfg_bw_m, 0) > cap.max_total_bw_m + 0.001 THEN TRUE
+    WHEN cap.max_per_bw_m IS NOT NULL AND cap.max_per_bw_m > 0 AND COALESCE(cfg.max_cfg_single_bw_m, 0) > cap.max_per_bw_m + 0.001 THEN TRUE
+    ELSE FALSE
+  END AS is_over,
+  CASE
+    WHEN COALESCE(cfg.is_pooled, FALSE) THEN COALESCE(pro.pool_rat_ratio, 0)
+    WHEN bmc.board_id IS NOT NULL AND COALESCE(cfg.cfg_carriers, 0) > 0 AND cap.tech_group IS NULL THEN 1.5
+    ELSE GREATEST(
+      CASE WHEN cap.max_carriers IS NOT NULL AND cap.max_carriers > 0 THEN ROUND(COALESCE(cfg.cfg_carriers, 0) * 1.0 / cap.max_carriers, 4) ELSE 0 END,
+      CASE WHEN cap.max_total_bw_m IS NOT NULL AND cap.max_total_bw_m > 0 THEN ROUND(COALESCE(cfg.cfg_bw_m, 0) / cap.max_total_bw_m, 4) ELSE 0 END
+    )
+  END AS ratio
+FROM all_keys k
+LEFT JOIN board_cap_by_rat cap ON cap.ne_id = k.ne_id AND cap.board_id = k.board_id AND cap.tech_group = k.tech_group
+LEFT JOIN board_cfg_by_rat cfg ON cfg.ne_id = k.ne_id AND cfg.board_id = k.board_id AND cfg.tech_group = k.tech_group
+LEFT JOIN board_pool_rat_over pro ON pro.ne_id = k.ne_id AND pro.board_id = k.board_id AND pro.tech_group = k.tech_group
+LEFT JOIN board_has_mode_cap bmc ON bmc.ne_id = k.ne_id AND bmc.board_id = k.board_id;
+
+-- 3.4 BBU 单板汇总表
 CREATE OR REPLACE TABLE stg_board_cap AS
 WITH board_primary_pool AS (
   SELECT
@@ -482,26 +884,32 @@ board_all_bps AS (
   FROM stg_bp_board_map bm
   GROUP BY bm.ne_id, bm.board_id
 ),
-board_load_share AS (
-  -- 单板资源 100% 计入该板；多板基带池按成员板能力占比分摊，避免同一载波带宽在池内被重复加倍
+board_rat_agg AS (
   SELECT
-    bm.ne_id,
-    bm.board_id,
-    COALESCE(SUM(
-      CASE
-        WHEN pc.total_cap_m > 0 AND u.cap_m > 0
-          THEN pc.cfg_m * (u.cap_m / pc.total_cap_m)
-        WHEN pc.member_board_count > 0
-          THEN pc.cfg_m / pc.member_board_count
-        ELSE 0
-      END
-    ), 0) AS allocated_cfg_m
-  FROM stg_bp_board_map bm
-  INNER JOIN stg_bp_pool_cap pc
-    ON pc.ne_id = bm.ne_id AND pc.bp_key = bm.bp_key
-  LEFT JOIN stg_units u
-    ON u.ne_id = bm.ne_id AND u.obj_id = bm.board_id
-  GROUP BY bm.ne_id, bm.board_id
+    ne_id,
+    board_id,
+    SUM(cfg_carriers) AS total_cfg_carriers,
+    ROUND(SUM(cfg_bw_m), 4) AS total_cfg_bw_m,
+    BOOL_OR(is_over) AS any_rat_over,
+    MAX(ratio) AS max_rat_ratio,
+    to_json(list(
+      json_object(
+        'tech', tech_group,
+        'label', tech_group,
+        'cfg_carriers', cfg_carriers,
+        'cfg_bw_m', cfg_bw_m,
+        'cfg_bw_label', fmt_bw(cfg_bw_m),
+        'max_carriers', max_carriers,
+        'max_per_bw_m', max_per_bw_m,
+        'max_total_bw_m', max_total_bw_m,
+        'cap_spec_label', cap_spec_label,
+        'is_over', is_over,
+        'ratio', ratio,
+        'is_pooled', is_pooled
+      ) ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
+    )) AS rat_capacities_json
+  FROM stg_board_rat_cap
+  GROUP BY ne_id, board_id
 )
 SELECT
   u.ne_id,
@@ -513,52 +921,64 @@ SELECT
   u.slot_no,
   u.device_name AS board_model,
   u.user_label,
+  u.hw_func,
+  u.func_mode,
+  u.cap_source,
+  u.cap_spec_raw,
+  u.cap_summary_label,
   u.cap_m,
   u.has_cap_entry,
-  ROUND(COALESCE(ls.allocated_cfg_m, 0), 1) AS cfg_m,
+  COALESCE(ra.total_cfg_carriers, 0) AS total_cfg_carriers,
+  COALESCE(ra.total_cfg_bw_m, 0) AS cfg_m,
   CASE
-    WHEN u.cap_m > 0 THEN ROUND(COALESCE(ls.allocated_cfg_m, 0) / u.cap_m, 4)
+    WHEN COALESCE(ra.any_rat_over, FALSE) THEN GREATEST(COALESCE(ra.max_rat_ratio, 1.01), 1.01)
+    WHEN COALESCE(ra.max_rat_ratio, 0) > 0 THEN ra.max_rat_ratio
+    WHEN u.cap_m > 0 THEN ROUND(COALESCE(ra.total_cfg_bw_m, 0) / u.cap_m, 4)
     ELSE 0
   END AS cfg_ratio,
+  COALESCE(ra.any_rat_over, FALSE) AS is_over,
+  COALESCE(ra.rat_capacities_json, json_array()) AS rat_capacities_json,
   u._source_file,
   u._row_num
 FROM stg_units u
 LEFT JOIN board_primary_pool pp ON pp.ne_id = u.ne_id AND pp.board_id = u.obj_id
 LEFT JOIN board_all_bps ab ON ab.ne_id = u.ne_id AND ab.board_id = u.obj_id
-LEFT JOIN board_load_share ls ON ls.ne_id = u.ne_id AND ls.board_id = u.obj_id
+LEFT JOIN board_rat_agg ra ON ra.ne_id = u.ne_id AND ra.board_id = u.obj_id
 WHERE u.is_board;
 
--- 3.3 射频单元静态容量核算
-CREATE OR REPLACE TABLE stg_rf_cap AS
+-- 3.5 射频单元开通载波统计表（不进行容量核查，仅汇总开通的载波制式、带宽与数量）
+CREATE OR REPLACE TABLE stg_rf_carriers_summary AS
+WITH grouped AS (
+  SELECT
+    ne_id,
+    rf_id,
+    tech,
+    tech_group,
+    ROUND(bw_m, 4) AS bw_m,
+    COUNT(DISTINCT cell_uid) AS carrier_cnt
+  FROM stg_carrier_rf_bridge
+  GROUP BY ne_id, rf_id, tech, tech_group, ROUND(bw_m, 4)
+)
 SELECT
-  r.ne_id,
-  r.rf_id,
-  r.ldn,
-  r.unit_type,
-  r.device_name,
-  r.label,
-  r.user_label,
-  r.cap_m,
-  r.has_cap_entry,
-  r.has_uplink_fiber,
-  r.phy_board_id,
-  COUNT(DISTINCT b.cell_uid) AS carrier_cnt,
-  COALESCE(SUM(b.bw_m), 0) AS cfg_m,
-  CASE
-    WHEN r.cap_m > 0 THEN ROUND(COALESCE(SUM(b.bw_m), 0) / r.cap_m, 4)
-    ELSE 0
-  END AS cfg_ratio,
-  r._source_file,
-  r._row_num
-FROM stg_rf_units_norm r
-LEFT JOIN stg_carrier_rf_bridge b
-  ON b.ne_id = r.ne_id AND b.rf_id = r.rf_id
-GROUP BY
-  r.ne_id, r.rf_id, r.ldn, r.unit_type, r.device_name,
-  r.label, r.user_label, r.cap_m, r.has_cap_entry,
-  r.has_uplink_fiber, r.phy_board_id, r._source_file, r._row_num;
+  ne_id,
+  rf_id,
+  SUM(carrier_cnt) AS total_carriers,
+  string_agg(
+    tech || ' ' || fmt_bw(bw_m) || '×' || CAST(carrier_cnt AS VARCHAR),
+    ' / ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech, bw_m DESC
+  ) AS carriers_text,
+  to_json(list(
+    json_object(
+      'tech', tech,
+      'bw_m', bw_m,
+      'bw_label', fmt_bw(bw_m),
+      'count', carrier_cnt
+    ) ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech, bw_m DESC
+  )) AS carriers_summary_json
+FROM grouped
+GROUP BY ne_id, rf_id;
 
--- 3.4 载波逻辑基带板 vs 物理光口板交叉判定
+-- 3.6 载波逻辑基带板 vs 物理光口板交叉判定
 CREATE OR REPLACE TABLE stg_carrier_resolved AS
 WITH carrier_rf_agg AS (
   SELECT
@@ -613,55 +1033,41 @@ SELECT
   '在 RiCable 表中未找到该硬件的上联物理光口连接记录' AS "异常说明",
   _source_file AS "来源文件",
   _row_num AS "原始行号"
-FROM stg_rf_cap
+FROM stg_rf_units_norm
 WHERE NOT has_uplink_fiber;
 
--- @check id=chk_over_capacity title="基带资源或射频单元静态带宽超 bp_cap 上限" level=ERROR
--- @export sheet="异常-静态带宽超配"
+-- @check id=chk_over_capacity title="BBU 基带资源按制式核查超支持能力上限" level=ERROR
+-- @export sheet="异常-基带容量超配"
 SELECT
-  ne_id AS "网元键(子网-网元ID)",
+  p.ne_id AS "网元键(子网-网元ID)",
   '基带资源(BpPoolFunction)' AS "对象类别",
-  bp_key AS "对象标识",
-  member_desc AS "设备组成",
-  CAST(CAST(total_cap_m AS INTEGER) AS VARCHAR) || 'M' AS "支持能力上限",
-  CAST(CAST(cfg_m AS INTEGER) AS VARCHAR) || 'M' AS "已配置载波总带宽",
-  CAST(ROUND(cfg_ratio * 100, 1) AS VARCHAR) || '%' AS "静态占用率",
+  p.bp_key AS "对象标识",
+  p.member_desc AS "设备组成",
+  r.tech_group AS "超配制式",
+  CAST(r.cfg_carriers AS VARCHAR) || '载 / ' || fmt_bw(r.cfg_bw_m) AS "已配置载波与带宽",
+  r.cap_spec_label AS "支持能力上限",
   'ERROR' AS "核查级别",
-  '引用该基带资源的载波总带宽超出成员基带板在 bp_cap 中的聚合支持上限' AS "异常说明",
-  _source_file AS "来源文件",
-  _row_num AS "原始行号"
-FROM stg_bp_pool_cap
-WHERE total_cap_m > 0 AND cfg_ratio > 1.0
-UNION ALL
-SELECT
-  ne_id AS "网元键(子网-网元ID)",
-  '射频单元(' || unit_type || ')' AS "对象类别",
-  rf_id AS "对象标识",
-  label || ' [' || device_name || ']' AS "设备组成",
-  CAST(CAST(cap_m AS INTEGER) AS VARCHAR) || 'M' AS "支持能力上限",
-  CAST(CAST(cfg_m AS INTEGER) AS VARCHAR) || 'M' AS "已配置载波总带宽",
-  CAST(ROUND(cfg_ratio * 100, 1) AS VARCHAR) || '%' AS "静态占用率",
-  'ERROR' AS "核查级别",
-  '该射频单元承载的多制式载波总带宽超出 bp_cap 设备支持上限' AS "异常说明",
-  _source_file AS "来源文件",
-  _row_num AS "原始行号"
-FROM stg_rf_cap
-WHERE unit_type <> 'PB' AND cap_m > 0 AND cfg_ratio > 1.0;
+  '该基带资源在 ' || r.tech_group || ' 制式下的已配置载波数或带宽超出 capacity 支持上限' AS "异常说明",
+  p._source_file AS "来源文件",
+  p._row_num AS "原始行号"
+FROM stg_bp_pool_rat_cap r
+INNER JOIN stg_bp_pool_cap p ON p.ne_id = r.ne_id AND p.bp_key = r.bp_key
+WHERE r.is_over;
 
--- @check id=chk_cross_board_ref title="跨板基带资源引用核查(光口板不在 bp_key 目的设备内)" level=WARN
--- @export sheet="预警-跨板基带引用"
+-- @check id=chk_cross_board_ref title="跨板基带槽位引用提示(正常配置)" level=INFO
+-- @export sheet="提示-跨板基带引用"
 SELECT
   cr.ne_id AS "网元键(子网-网元ID)",
   cr.tech AS "制式",
   cr.phys_cell_id AS "小区ID",
   cr.carrier_id AS "载波ID",
   cr.cell_user_label AS "小区名称",
-  CAST(CAST(cr.bw_m AS INTEGER) AS VARCHAR) || 'M' AS "带宽",
+  fmt_bw(cr.bw_m) AS "带宽",
   cr.bp_key AS "引用基带资源(bp_key)",
   cr.bp_slot AS "引用槽位(bp_slot)",
   cr.phy_board_id AS "物理光口归属板",
-  'WARN' AS "核查级别",
-  '射频物理光口连在 ' || cr.phy_board_id || '，但载波逻辑引用的基带资源 ' || cr.bp_key || ' 不包含该板' AS "核查说明",
+  'INFO' AS "核查级别",
+  '物理光口连在 ' || cr.phy_board_id || '，逻辑基带跨板引用槽位 [' || COALESCE(NULLIF(cr.bp_slot, ''), cr.primary_ref_board_id) || '] (' || cr.bp_key || ')，属正常配置' AS "配置说明",
   cr._source_file AS "来源文件",
   cr._row_num AS "原始行号"
 FROM stg_carrier_resolved cr
@@ -694,20 +1100,19 @@ FROM stg_carrier_rf_bridge b
 LEFT JOIN stg_units u ON u.ne_id = b.ne_id AND u.obj_id = b.rf_id
 WHERE u.obj_id IS NULL;
 
--- @check id=chk_missing_bp_cap title="设备型号未在 bp_cap 表配置支持能力" level=WARN
--- @export sheet="预警-设备能力缺失"
+-- @check id=chk_missing_bp_cap title="BBU基带板未在 capacity / bp_cap 表配置支持能力" level=WARN
+-- @export sheet="预警-基带能力缺失"
 SELECT
-  device_name AS "设备名称(型号)",
-  COUNT(*) AS "涉及硬件数量",
-  string_agg(DISTINCT ne_id, ', ') AS "涉及网元",
+  ne_id AS "网元键(子网-网元ID)",
+  board_id AS "对象标识",
+  board_model AS "设备名称(型号)",
+  COALESCE(NULLIF(func_mode, ''), '—') AS "设备功能模式",
   'WARN' AS "核查级别",
-  '该设备型号未在 bp_cap 工作表中配置支持能力(M)，静态容量核算按 0M 处理' AS "核查说明"
-FROM stg_units
-WHERE NOT is_non_rf_shelf_card
-  AND rf_unit_type <> 'PB'
-  AND NOT has_cap_entry
-  AND device_name <> ''
-GROUP BY device_name;
+  '该基带板未在 capacity(设备功能模式) 或 bp_cap(设备名称) 中配置支持能力' AS "核查说明",
+  _source_file AS "来源文件",
+  _row_num AS "原始行号"
+FROM stg_board_cap
+WHERE NOT has_cap_entry;
 
 -- @view id=stat_itbbu_ne_summary title="IT-BBU 网元多制式配置汇总"
 -- @export sheet="网元配置汇总"
@@ -718,16 +1123,16 @@ SELECT
   n.ne_name AS "网元名称",
   (SELECT COUNT(*) FROM stg_board_cap b WHERE b.ne_id = n.ne_id) AS "基带板数",
   (SELECT COUNT(*) FROM stg_bp_pool_cap p WHERE p.ne_id = n.ne_id) AS "基带资源数",
-  (SELECT COUNT(*) FROM stg_sectors s WHERE s.ne_id = n.ne_id) AS "扇区数(SectorFunction)",
-  (SELECT COUNT(*) FROM stg_rf_cap r WHERE r.ne_id = n.ne_id) AS "射频单元数",
-  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND UPPER(c.tech) LIKE '%NR%') AS "NR载波数",
-  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND UPPER(c.tech) LIKE '%FDD%') AS "FDD-LTE载波数",
-  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND UPPER(c.tech) LIKE '%NB%') AS "NB-IoT载波数",
-  (SELECT COUNT(*) FROM stg_carrier_resolved cr WHERE cr.ne_id = n.ne_id AND cr.is_cross_board) AS "跨板载波数"
+  (SELECT COUNT(*) FROM stg_sectors s WHERE s.ne_id = n.ne_id) AS "扇区数",
+  (SELECT COUNT(*) FROM stg_rf_units_norm r WHERE r.ne_id = n.ne_id) AS "射频单元数",
+  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND c.tech_group = 'NR') AS "NR载波数",
+  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND c.tech_group = 'FDL') AS "FDD-LTE载波数",
+  (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id AND c.tech_group = 'NB') AS "NB-IoT载波数",
+  (SELECT COUNT(*) FROM stg_carrier_resolved cr WHERE cr.ne_id = n.ne_id AND cr.is_cross_board) AS "跨板基带载波数"
 FROM stg_ne n
 ORDER BY n.ne_id;
 
--- @view id=stat_itbbu_bp_pool title="基带资源(BpPoolFunction)静态容量核算"
+-- @view id=stat_itbbu_bp_pool title="基带资源(BpPoolFunction)按制式静态容量核算"
 -- @export sheet="基带资源容量核算"
 SELECT
   ne_id AS "网元键(子网-网元ID)",
@@ -735,13 +1140,10 @@ SELECT
   CASE WHEN member_board_count >= 2 THEN '多板基带池' ELSE '单板基带资源' END AS "资源形态",
   member_desc AS "目的设备组成",
   carrier_cnt AS "承载载波数",
-  CAST(CAST(total_cap_m AS INTEGER) AS VARCHAR) || 'M' AS "聚合支持能力",
-  CAST(CAST(cfg_m AS INTEGER) AS VARCHAR) || 'M' AS "已配载波总带宽",
-  CAST(ROUND(cfg_ratio * 100, 1) AS VARCHAR) || '%' AS "静态占用率",
+  rat_summary_text AS "分制式载波与能力对比",
   CASE
-    WHEN total_cap_m = 0 THEN '缺少bp_cap'
-    WHEN cfg_ratio > 1.0 THEN '超配异常'
-    WHEN cfg_ratio >= 0.85 THEN '高占用预警'
+    WHEN is_over THEN '超配异常'
+    WHEN cfg_ratio >= 0.85 THEN '高占用'
     ELSE '正常'
   END AS "核查状态",
   ldn AS "LDN",
@@ -760,26 +1162,26 @@ SELECT
   carrier_id AS "载波ID",
   cell_user_label AS "小区名称",
   CASE WHEN super_cell_id IS NOT NULL THEN '超级小区(' || super_role || ')' ELSE '单载波小区' END AS "超级小区形态",
-  CAST(CAST(bw_m AS INTEGER) AS VARCHAR) || 'M' AS "带宽",
+  fmt_bw(bw_m) AS "带宽",
   freq_band AS "频段",
   cell_frequency AS "频点",
   bp_key AS "基带资源(bp_key)",
   bp_slot AS "引用槽位",
   bp_name AS "引用单板型号",
   phy_board_id AS "物理光口板",
-  CASE WHEN is_cross_board THEN '跨板引用' ELSE '同板/同池' END AS "跨板状态",
+  CASE WHEN is_cross_board THEN '跨板槽位' ELSE '同板/同池' END AS "基带槽位关系",
   rru_key_raw AS "引用射频(rru_key)",
   cell_plmn AS "PLMN",
   _source_file AS "来源文件",
   _row_num AS "原始行号"
 FROM stg_carrier_resolved
-ORDER BY ne_id, tech, phys_cell_id, carrier_id;
+ORDER BY ne_id, tech_group, phys_cell_id, carrier_id;
 
 -- ============================================================================
 -- 5. 物化 6 张固定名称的前端展示契约视图（v_ui_*）
 -- ============================================================================
 
--- 5.1 v_ui_ne_list
+-- 5.1 v_ui_ne_list（移除扇区对象列表列）
 CREATE OR REPLACE TABLE v_ui_ne_list AS
 SELECT
   n.ne_id,
@@ -790,7 +1192,7 @@ SELECT
     '基带板数', (SELECT COUNT(*) FROM stg_board_cap b WHERE b.ne_id = n.ne_id),
     '基带资源数', (SELECT COUNT(*) FROM stg_bp_pool_cap p WHERE p.ne_id = n.ne_id),
     '扇区数', (SELECT COUNT(*) FROM stg_sectors s WHERE s.ne_id = n.ne_id),
-    '射频单元数', (SELECT COUNT(*) FROM stg_rf_cap r WHERE r.ne_id = n.ne_id),
+    '射频单元数', (SELECT COUNT(*) FROM stg_rf_units_norm r WHERE r.ne_id = n.ne_id),
     '载波总数', (SELECT COUNT(*) FROM stg_all_carriers c WHERE c.ne_id = n.ne_id),
     '制式分布', COALESCE(
       (SELECT string_agg(tech || ':' || CAST(cnt AS VARCHAR), ' / ' ORDER BY tech)
@@ -798,36 +1200,31 @@ SELECT
       '无载波'
     ),
     '核查ERROR数', (
-      (SELECT COUNT(*) FROM stg_rf_cap r WHERE r.ne_id = n.ne_id AND NOT r.has_uplink_fiber) +
-      (SELECT COUNT(*) FROM stg_bp_pool_cap p WHERE p.ne_id = n.ne_id AND p.total_cap_m > 0 AND p.cfg_ratio > 1.0) +
-      (SELECT COUNT(*) FROM stg_rf_cap r WHERE r.ne_id = n.ne_id AND r.unit_type <> 'PB' AND r.cap_m > 0 AND r.cfg_ratio > 1.0) +
+      (SELECT COUNT(*) FROM stg_rf_units_norm r WHERE r.ne_id = n.ne_id AND NOT r.has_uplink_fiber) +
+      (SELECT COUNT(*) FROM stg_bp_pool_rat_cap pr WHERE pr.ne_id = n.ne_id AND pr.is_over) +
       (SELECT COUNT(*) FROM stg_carrier_resolved cr WHERE cr.ne_id = n.ne_id AND cr.is_bp_missing)
     ),
-    '跨板预警数', (SELECT COUNT(*) FROM stg_carrier_resolved cr WHERE cr.ne_id = n.ne_id AND cr.is_cross_board),
-    '扇区对象列表', COALESCE(
-      (SELECT string_agg(sector_id, ', ' ORDER BY sector_id) FROM stg_sectors s WHERE s.ne_id = n.ne_id),
-      '—'
-    )
+    '跨板基带数', (SELECT COUNT(*) FROM stg_carrier_resolved cr WHERE cr.ne_id = n.ne_id AND cr.is_cross_board)
   ) AS ext_json
 FROM stg_ne n
 ORDER BY n.ne_id;
 
--- 5.2 v_ui_pools (包含全部 BpPoolFunction：多板池在画布渲染虚线容器，单板资源在左栏基带池页签展示)
+-- 5.2 v_ui_pools
 CREATE OR REPLACE TABLE v_ui_pools AS
 SELECT
   p.ne_id,
   p.bp_key AS pool_id,
   p.bp_key || CASE WHEN p.member_board_count >= 2 THEN ' (多板基带池)' ELSE ' (单板基带资源)' END AS pool_name,
-  CAST(CAST(p.total_cap_m AS INTEGER) AS VARCHAR) || 'M' AS total_capacity,
-  CAST(CAST(p.cfg_m AS INTEGER) AS VARCHAR) || 'M' AS configured_capacity,
+  fmt_bw(p.total_cap_m) AS total_capacity,
+  fmt_bw(p.cfg_m) AS configured_capacity,
   p.cfg_ratio AS configured_ratio,
   CASE
-    WHEN p.total_cap_m > 0 AND p.cfg_ratio > 1.0 THEN json_array(
+    WHEN p.is_over THEN json_array(
       json_object(
         'check_id', 'chk_over_capacity',
         'level', 'ERROR',
-        'title', '基带资源静态配置超配',
-        'detail', '承载载波总带宽 ' || CAST(CAST(p.cfg_m AS INTEGER) AS VARCHAR) || 'M 超出聚合支持能力 ' || CAST(CAST(p.total_cap_m AS INTEGER) AS VARCHAR) || 'M'
+        'title', '基带资源按制式核查超配',
+        'detail', COALESCE(NULLIF(p.rat_summary_text, ''), '已配置载波数或带宽超出聚合支持能力上限')
       )
     )
     ELSE json_array()
@@ -839,11 +1236,13 @@ SELECT
     '目的设备', p.target_devices_raw,
     '成员板明细', p.member_desc,
     '承载载波数', p.carrier_cnt,
-    'member_board_ids', p.member_board_ids
+    '分制式容量对比', COALESCE(NULLIF(p.rat_summary_text, ''), '—'),
+    'member_board_ids', p.member_board_ids,
+    'rat_capacities', p.rat_capacities_json
   ) AS ext_json
 FROM stg_bp_pool_cap p;
 
--- 5.3 v_ui_boards (光口严格从 RiCable 已有连接动态生成)
+-- 5.3 v_ui_boards
 CREATE OR REPLACE TABLE v_ui_boards AS
 WITH board_ports AS (
   SELECT
@@ -870,25 +1269,25 @@ SELECT
   b.pool_id,
   b.slot_label,
   b.board_model,
-  CAST(CAST(b.cap_m AS INTEGER) AS VARCHAR) || 'M' AS capacity_label,
-  CAST(CAST(b.cfg_m AS INTEGER) AS VARCHAR) || 'M' AS configured_capacity,
+  COALESCE(NULLIF(b.cap_summary_label, ''), fmt_bw(b.cap_m)) AS capacity_label,
+  CAST(b.total_cfg_carriers AS VARCHAR) || '载/' || fmt_bw(b.cfg_m) AS configured_capacity,
   b.cfg_ratio AS configured_ratio,
   COALESCE(bp.ports_json, json_array()) AS ports_json,
   CASE
-    WHEN b.cap_m > 0 AND b.cfg_ratio > 1.0 THEN json_array(
+    WHEN b.is_over THEN json_array(
       json_object(
         'check_id', 'chk_over_capacity',
         'level', 'ERROR',
-        'title', '单板静态带宽超配',
-        'detail', '静态分摊配置带宽 ' || CAST(b.cfg_m AS VARCHAR) || 'M 超出 bp_cap 上限 ' || CAST(CAST(b.cap_m AS INTEGER) AS VARCHAR) || 'M'
+        'title', '单板按制式核查超能力上限',
+        'detail', '存在制式的已配置载波数或带宽超出设备功能模式 "' || COALESCE(NULLIF(b.func_mode, ''), b.board_model) || '" 的支持能力'
       )
     )
     WHEN NOT b.has_cap_entry THEN json_array(
       json_object(
         'check_id', 'chk_missing_bp_cap',
         'level', 'WARN',
-        'title', 'bp_cap 缺少该单板型号能力',
-        'detail', '设备名称 "' || b.board_model || '" 未在 bp_cap 工作表中定义支持能力'
+        'title', '缺少单板支持能力配置',
+        'detail', '设备功能模式 "' || COALESCE(NULLIF(b.func_mode, ''), '空') || '" 与型号 "' || b.board_model || '" 均未在 capacity/bp_cap 中配置'
       )
     )
     ELSE json_array()
@@ -898,14 +1297,19 @@ SELECT
     'LDN', b.ldn,
     '对象标识', b.board_id,
     '设备名称', b.board_model,
+    '硬件功能', COALESCE(NULLIF(b.hw_func, ''), '—'),
+    '设备功能模式', COALESCE(NULLIF(b.func_mode, ''), '—'),
+    '支持能力定义', COALESCE(NULLIF(b.cap_spec_raw, ''), COALESCE(NULLIF(b.cap_summary_label, ''), '—')),
+    '能力映射来源', b.cap_source,
     '用户定义信息', COALESCE(NULLIF(b.user_label, ''), '—'),
     '槽位编号', COALESCE(NULLIF(b.slot_no, ''), '—'),
-    '关联基带资源(BpPoolFunction)', b.bp_keys_text
+    '关联基带资源(BpPoolFunction)', b.bp_keys_text,
+    'rat_capacities', b.rat_capacities_json
   ) AS ext_json
 FROM stg_board_cap b
 LEFT JOIN board_ports bp ON bp.ne_id = b.ne_id AND bp.board_id = b.board_id;
 
--- 5.4 v_ui_rf_units (光口根据 RiCable 上联/下联记录动态合成)
+-- 5.4 v_ui_rf_units（射频单元不进行容量核查，仅展示开通载波制式、带宽与数量）
 CREATE OR REPLACE TABLE v_ui_rf_units AS
 WITH rf_ports_raw AS (
   SELECT DISTINCT
@@ -925,7 +1329,7 @@ WITH rf_ports_raw AS (
     f.source_node || ':' || f.source_port_no AS port_id,
     'CONNECTED' AS config_status
   FROM stg_ri_cable f
-  INNER JOIN stg_rf_cap r ON r.ne_id = f.ne_id AND r.rf_id = f.source_node
+  INNER JOIN stg_rf_units_norm r ON r.ne_id = f.ne_id AND r.rf_id = f.source_node
 ),
 rf_ports_agg AS (
   SELECT
@@ -948,9 +1352,9 @@ SELECT
   r.rf_id,
   r.unit_type,
   r.label,
-  r.device_name || CASE WHEN r.cap_m > 0 THEN ' · ' || CAST(CAST(r.cap_m AS INTEGER) AS VARCHAR) || 'M' ELSE '' END AS capability_label,
-  CAST(CAST(r.cfg_m AS INTEGER) AS VARCHAR) || 'M' AS configured_capacity,
-  r.cfg_ratio AS configured_ratio,
+  r.device_name AS capability_label,
+  COALESCE(cs.carriers_text, '未开通载波') AS configured_capacity,
+  0.0 AS configured_ratio,
   COALESCE(rp.ports_json, json_array()) AS ports_json,
   CASE
     WHEN NOT r.has_uplink_fiber THEN json_array(
@@ -961,22 +1365,6 @@ SELECT
         'detail', '对象标识 ' || r.rf_id || ' 在 RiCable 表中无任何上联物理光口连接'
       )
     )
-    WHEN r.unit_type <> 'PB' AND r.cap_m > 0 AND r.cfg_ratio > 1.0 THEN json_array(
-      json_object(
-        'check_id', 'chk_over_capacity',
-        'level', 'ERROR',
-        'title', '射频单元静态带宽超配',
-        'detail', '承载载波带宽汇总 ' || CAST(CAST(r.cfg_m AS INTEGER) AS VARCHAR) || 'M 超出 ' || r.device_name || ' 支持上限 ' || CAST(CAST(r.cap_m AS INTEGER) AS VARCHAR) || 'M'
-      )
-    )
-    WHEN r.unit_type <> 'PB' AND NOT r.has_cap_entry THEN json_array(
-      json_object(
-        'check_id', 'chk_missing_bp_cap',
-        'level', 'WARN',
-        'title', 'bp_cap 缺少该射频型号能力',
-        'detail', '设备名称 "' || r.device_name || '" 未配置在 bp_cap 工作表中'
-      )
-    )
     ELSE json_array()
   END AS alerts_json,
   json_array(json_object('file', r._source_file, 'row', r._row_num)) AS trace_json,
@@ -984,14 +1372,19 @@ SELECT
     'LDN', r.ldn,
     '对象标识', r.rf_id,
     '设备名称(型号)', r.device_name,
+    '硬件功能', COALESCE(NULLIF(r.hw_func, ''), '—'),
+    '设备功能模式', COALESCE(NULLIF(r.func_mode, ''), '—'),
     '用户定义信息', COALESCE(NULLIF(r.user_label, ''), '—'),
-    '承载载波数', r.carrier_cnt,
-    '物理光口归属板', COALESCE(r.phy_board_id, '未连接到基带板')
+    '开通载波明细', COALESCE(cs.carriers_text, '未开通载波'),
+    '物理光口归属板', COALESCE(r.phy_board_id, '未连接到基带板'),
+    'carriers_summary', COALESCE(cs.carriers_summary_json, json_array()),
+    'skip_capacity_check', TRUE
   ) AS ext_json
-FROM stg_rf_cap r
-LEFT JOIN rf_ports_agg rp ON rp.ne_id = r.ne_id AND rp.rf_id = r.rf_id;
+FROM stg_rf_units_norm r
+LEFT JOIN rf_ports_agg rp ON rp.ne_id = r.ne_id AND rp.rf_id = r.rf_id
+LEFT JOIN stg_rf_carriers_summary cs ON cs.ne_id = r.ne_id AND cs.rf_id = r.rf_id;
 
--- 5.5 v_ui_fibers (来源于 RiCable 表)
+-- 5.5 v_ui_fibers
 CREATE OR REPLACE TABLE v_ui_fibers AS
 SELECT
   f.ne_id,
@@ -1015,12 +1408,16 @@ FROM stg_ri_cable f
 LEFT JOIN stg_rf_phy_path p ON p.ne_id = f.ne_id AND p.cable_id = f.cable_id
 WHERE f.source_node <> '' AND f.target_node <> '';
 
--- 5.6 v_ui_cells (统一三制式载波 nrCell / fdd_lte_cp / nb_cp，含多载波超级小区与多 RRU 拆分)
+-- 5.6 v_ui_cells
 CREATE OR REPLACE TABLE v_ui_cells AS
 SELECT
   cr.ne_id,
   cr.cell_uid AS cell_id,
-  cr.cell_user_label || ' [C' || cr.carrier_id || ']' AS cell_name,
+  CASE
+    WHEN cr.carrier_id <> '' AND cr.carrier_id <> '0'
+      THEN cr.cell_user_label || ' [C' || cr.carrier_id || ']'
+    ELSE cr.cell_user_label
+  END AS cell_name,
   cr.super_cell_id,
   cr.super_cell_name,
   cr.super_role,
@@ -1029,7 +1426,7 @@ SELECT
   cr.ref_pool_id,
   cr.phy_board_id,
   cr.is_cross_board,
-  CAST(CAST(cr.bw_m AS INTEGER) AS VARCHAR) || 'M' AS configured_bandwidth,
+  fmt_bw(cr.bw_m) AS configured_bandwidth,
   CASE
     WHEN cr.is_bp_missing THEN json_array(
       json_object(
@@ -1050,9 +1447,9 @@ SELECT
     WHEN cr.is_cross_board THEN json_array(
       json_object(
         'check_id', 'chk_cross_board_ref',
-        'level', 'WARN',
-        'title', '跨板基带引用',
-        'detail', '物理光口归属 ' || cr.phy_board_id || '，而逻辑引用的基带资源 ' || cr.bp_key || ' 使用板槽 [' || COALESCE(NULLIF(cr.bp_slot, ''), cr.primary_ref_board_id) || ']'
+        'level', 'INFO',
+        'title', '跨板槽位引用提示',
+        'detail', '正常跨板基带配置：物理光口归属 ' || cr.phy_board_id || '，逻辑基带跨板引用 ' || cr.bp_key || ' [槽位 ' || COALESCE(NULLIF(cr.bp_slot, ''), cr.primary_ref_board_id) || ']'
       )
     )
     ELSE json_array()

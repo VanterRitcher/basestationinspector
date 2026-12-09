@@ -20,7 +20,7 @@ defineProps<{
     <div
       class="absolute -top-3 left-3 inline-flex items-center gap-1.5 rounded-full border border-fuchsia-400/70 bg-fuchsia-950/95 px-2.5 py-0.5 text-[10px] font-bold text-fuchsia-200 shadow"
     >
-      <span>多射频合并包络</span>
+      <span>{{ data.unitKindLabel === 'pRRU' ? 'pRRU射频合并' : '射频合并' }}</span>
       <span class="text-fuchsia-300">{{ data.cellName }}</span>
       <span class="rounded bg-fuchsia-500/30 px-1 text-[9px] tabular-nums">
         {{ data.unitKindLabel || 'pRRU' }} ×{{ data.rfCount }}

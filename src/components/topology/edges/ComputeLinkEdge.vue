@@ -45,9 +45,9 @@ const arcPath = computed(() => {
         transform: `translate(-50%, -50%) translate(${arcPath.labelX}px, ${arcPath.labelY}px)`,
         pointerEvents: 'none',
       }"
-      class="rounded-full border border-sky-400/80 bg-sky-950/95 px-2.5 py-0.5 text-[10px] font-semibold text-sky-200 shadow-lg"
+      class="rounded-full border border-sky-400/80 bg-sky-950/95 px-2.5 py-0.5 text-[10px] font-medium text-sky-200 shadow-lg"
     >
-      ⚡ {{ data?.label || '跨板基带引用' }}
+      {{ data?.label || '跨板槽位引用' }}
     </div>
   </EdgeLabelRenderer>
 </template>

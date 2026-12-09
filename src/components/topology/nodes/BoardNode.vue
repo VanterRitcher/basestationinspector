@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { AlertCircle, Cpu } from 'lucide-vue-next';
-import type { UiBoard } from '@shared/types';
+import type { BoardRatCapacity, UiBoard } from '@shared/types';
 import type { TopologyLayer } from '@/stores/topology';
 import BaseNodeCard from './BaseNodeCard.vue';
 
@@ -18,8 +18,37 @@ const props = defineProps<{
   data: BoardNodeData;
 }>();
 
+const ratCapacities = computed<BoardRatCapacity[]>(() => {
+  const raw = props.data.board.ext['rat_capacities'];
+  if (Array.isArray(raw)) return raw as BoardRatCapacity[];
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as BoardRatCapacity[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+});
+
 const pct = computed(() => Math.round((props.data.board.configured_ratio || 0) * 100));
-const isOver = computed(() => (props.data.board.configured_ratio || 0) > 1);
+const isOver = computed(() => {
+  if (ratCapacities.value.length > 0) {
+    return ratCapacities.value.some((r) => r.is_over);
+  }
+  return (props.data.board.configured_ratio || 0) > 1;
+});
+
+function ratBadgeClass(tech: string): string {
+  const u = tech.toUpperCase();
+  if (u.includes('NR')) return 'bg-sky-500/20 text-sky-300 border-sky-500/35';
+  if (u.includes('FDL') || u.includes('FDD') || u.includes('LTE')) {
+    return 'bg-indigo-500/20 text-indigo-300 border-indigo-500/35';
+  }
+  if (u.includes('NB')) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/35';
+  return 'bg-slate-800 text-slate-300 border-slate-700';
+}
 </script>
 
 <template>
@@ -58,18 +87,82 @@ const isOver = computed(() => (props.data.board.configured_ratio || 0) > 1);
     </template>
 
     <template #body>
-      <div class="flex items-center justify-between text-[11px]">
-        <span class="flex items-center gap-1 text-slate-300 font-mono">
-          <Cpu class="h-3 w-3 text-slate-400" />
-          {{ data.board.board_model }}
+      <div class="flex items-center justify-between gap-1 text-[11px]">
+        <span class="flex items-center gap-1 text-slate-300 font-mono truncate">
+          <Cpu class="h-3 w-3 shrink-0 text-slate-400" />
+          <span class="truncate">{{ data.board.board_model }}</span>
         </span>
-        <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 tabular-nums">
-          {{ data.board.capacity_label }}
+        <span
+          class="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[9px] text-slate-400"
+          :title="`对象标识: ${data.board.board_id}`"
+        >
+          {{ data.board.board_id }}
         </span>
       </div>
 
-      <!-- Static Capacity Accounting Bar -->
-      <div class="mt-2">
+      <!-- Per-RAT Carrier Count & Bandwidth vs Capability Breakdown -->
+      <div v-if="ratCapacities.length > 0" class="mt-2 space-y-1.5">
+        <div
+          v-for="rat in ratCapacities"
+          :key="rat.tech"
+          class="rounded border px-1.5 py-1 text-[10px]"
+          :class="
+            rat.is_over
+              ? 'border-rose-500/50 bg-rose-500/10'
+              : 'border-slate-800/90 bg-slate-950/60'
+          "
+        >
+          <div class="flex items-center justify-between gap-1 tabular-nums">
+            <div class="flex items-center gap-1 min-w-0">
+              <span
+                class="shrink-0 rounded border px-1 py-0.2 text-[9px] font-bold"
+                :class="ratBadgeClass(rat.tech)"
+              >
+                {{ rat.label }}
+              </span>
+              <span
+                class="truncate font-semibold"
+                :class="rat.is_over ? 'text-rose-300' : 'text-slate-100'"
+              >
+                {{ rat.cfg_carriers }}载 / {{ rat.cfg_bw_label }}
+              </span>
+              <span
+                v-if="rat.is_pooled && rat.cfg_carriers > 0"
+                class="shrink-0 rounded bg-sky-500/15 px-1 text-[8px] text-sky-300"
+                title="池化载波统计"
+              >
+                池
+              </span>
+            </div>
+            <span
+              class="shrink-0 text-[9px] font-mono"
+              :class="rat.is_over ? 'text-rose-300 font-bold' : 'text-slate-400'"
+            >
+              限 {{ rat.cap_spec_label }}
+            </span>
+          </div>
+
+          <div
+            class="mt-1 w-full overflow-hidden rounded-full bg-slate-800"
+            :class="data.activeLayer === 'capacity' ? 'h-1.5' : 'h-1'"
+          >
+            <div
+              class="h-full rounded-full transition-all"
+              :class="
+                rat.is_over
+                  ? 'bg-rose-500'
+                  : rat.ratio >= 0.85
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
+              "
+              :style="{ width: `${Math.min(100, Math.round((rat.ratio || 0) * 100))}%` }"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Fallback Single Capacity Bar (for legacy templates without rat_capacities) -->
+      <div v-else class="mt-2">
         <div class="flex items-center justify-between text-[10px] tabular-nums">
           <span class="text-slate-400">
             {{ data.activeLayer === 'capacity' ? '静态配置容量占比' : '已配置 / 能力' }}

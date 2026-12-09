@@ -531,14 +531,38 @@ export class InMemoryDuckDBEngine {
         })
       : allItems;
 
+    // Optional full-dataset sorting before pagination (numeric-aware + zh-CN localeCompare)
+    const sortBy = (query.sortBy ?? '').trim();
+    const sortDir = query.sortDir === 'desc' ? -1 : 1;
+    const sorted = sortBy
+      ? [...filtered].sort((a, b) => {
+          const rawA = sortBy === 'ne_id' ? a.ne_id : a.ext[sortBy];
+          const rawB = sortBy === 'ne_id' ? b.ne_id : b.ext[sortBy];
+          const emptyA = rawA === null || rawA === undefined || String(rawA).trim() === '' || rawA === '—';
+          const emptyB = rawB === null || rawB === undefined || String(rawB).trim() === '' || rawB === '—';
+          if (emptyA && emptyB) return 0;
+          if (emptyA) return 1;
+          if (emptyB) return -1;
+
+          const numA = Number(String(rawA).replace(/[%M]$/i, ''));
+          const numB = Number(String(rawB).replace(/[%M]$/i, ''));
+          if (Number.isFinite(numA) && Number.isFinite(numB)) {
+            if (numA !== numB) return (numA - numB) * sortDir;
+          }
+          return (
+            String(rawA).localeCompare(String(rawB), 'zh-CN', { numeric: true }) * sortDir
+          );
+        })
+      : filtered;
+
     const page = Math.max(1, query.page || 1);
     const pageSize = Math.max(1, Math.min(500, query.pageSize || 50));
     const offset = (page - 1) * pageSize;
 
     return {
-      items: filtered.slice(offset, offset + pageSize),
+      items: sorted.slice(offset, offset + pageSize),
       dynamicColumns: Array.from(dynamicKeySet),
-      total: filtered.length,
+      total: sorted.length,
       page,
       pageSize,
     };
@@ -615,14 +639,15 @@ export class InMemoryDuckDBEngine {
         [neId]
       );
       for (const row of r.getRowObjectsJson() as Record<string, unknown>[]) {
-        const unitTypeRaw = toStringVal(row.unit_type, 'RRU').toUpperCase();
+        const unitTypeTrimmed = toStringVal(row.unit_type, 'RRU').trim();
+        const unitTypeUpper = unitTypeTrimmed.toUpperCase();
         const unit_type: RfUnitType =
-          unitTypeRaw === 'AAU' ||
-          unitTypeRaw === 'RRU' ||
-          unitTypeRaw === 'PB' ||
-          unitTypeRaw === 'PRRU'
-            ? unitTypeRaw
-            : 'RRU';
+          unitTypeUpper === 'AAU' ||
+          unitTypeUpper === 'RRU' ||
+          unitTypeUpper === 'PB' ||
+          unitTypeUpper === 'PRRU'
+            ? unitTypeUpper
+            : unitTypeTrimmed || 'RRU';
         rfUnits.push({
           ne_id: toStringVal(row.ne_id),
           rf_id: toStringVal(row.rf_id),
