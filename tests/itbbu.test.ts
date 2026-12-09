@@ -60,7 +60,9 @@ async function main() {
   console.log('[itbbu-test] 3. Verifying NE list sorting & sector-list column removal...');
   const neListAsc = await engine.queryNeList({ page: 1, pageSize: 20, sortBy: '载波总数', sortDir: 'asc' });
   assert.equal(neListAsc.dynamicColumns.includes('扇区对象列表'), false, '扇区对象列表 must not be in NE list');
+  assert.equal(neListAsc.dynamicColumns.includes('网元类型'), true, '网元类型 must be present in NE list');
   assert.equal(neListAsc.dynamicColumns.includes('跨板基带数'), true, '跨板基带数 should replace 跨板预警数');
+  assert.equal(neListAsc.items.find((i) => i.ne_id === '101-123456')?.ext['网元类型'], 'ITBBU(NR+FDD+NB)');
   assert.deepEqual(
     neListAsc.items.map((i) => i.ne_id),
     ['102-123456', '101-123456'],
@@ -106,12 +108,20 @@ async function main() {
   assert.equal(nbSummary?.bw_label, '0.18M');
   assert.equal(nbSummary?.count, 1);
 
-  // Cells: ALL 3 RATs loaded (4 TNR + 3 FDL [including 1 with blank NRPhysicalCellDUId!] + 1 NB [0.18M & blank NRPhysicalCellDUId!])
+  // Cells: ALL 3 RATs loaded (4 TNR + 3 FDL using cid + 1 NB using cid=401 & 0.18M)
   assert.equal(topo.cells.length, 8);
   assert.equal(topo.cells.filter((c) => c.ext['制式'] === 'TNR').length, 4);
-  assert.equal(topo.cells.filter((c) => c.ext['制式'] === 'FDL').length, 3);
-  assert.equal(topo.cells.filter((c) => c.ext['制式'] === 'NB').length, 1);
+  const fdlCells = topo.cells.filter((c) => c.ext['制式'] === 'FDL');
+  assert.equal(fdlCells.length, 3);
+  assert.deepEqual(
+    fdlCells.map((c) => c.ext['小区ID']).sort(),
+    ['301', '302', '303'],
+    'FDD-LTE cells must read cell ID from cid'
+  );
+  assert.ok(fdlCells.every((c) => c.super_cell_id === null), 'FDD-LTE does not group as NR supercell');
   const nbCell = topo.cells.find((c) => c.ext['制式'] === 'NB');
+  assert.equal(nbCell?.ext['小区ID'], '401', 'NB cell must read cell ID from cid');
+  assert.equal(nbCell?.ext['载波ID'], '—', 'NB cell has no NR carrier ID');
   assert.equal(nbCell?.configured_bandwidth, '0.18M', 'NB bandwidth 0.18M must not truncate to 0M');
 
   const crossCell = topo.cells.find((c) => c.ext['小区ID'] === '103');

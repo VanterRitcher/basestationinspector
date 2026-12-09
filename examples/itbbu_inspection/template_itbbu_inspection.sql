@@ -5,14 +5,14 @@
 -- ============================================================================
 
 -- 1. 声明所需工作表映射规则（按 sheet 名称精确索引）
--- @source table=raw_managed_element  sheet="ManagedElement"  must_cols="子网,网元ID,网元名称" optional=false
+-- @source table=raw_managed_element  sheet="ManagedElement"  must_cols="子网,网元ID,网元名称" optional=false fallback_cols="子网,网元ID,网元名称,网元类型"
 -- @source table=raw_replaceable_unit sheet="ReplaceableUnit" must_cols="子网,网元ID,LDN,对象标识,设备名称" optional=false fallback_cols="子网,网元ID,网元名称,LDN,对象标识,设备名称,用户定义信息,槽位编号,硬件功能,设备功能模式"
 -- @source table=raw_ri_cable         sheet="RiCable"         must_cols="子网,网元ID,LDN,对象标识,上级无线接口,下级无线接口" optional=false
 -- @source table=raw_bp_pool_function sheet="BpPoolFunction"  must_cols="子网,网元ID,LDN,对象标识,目的设备" optional=false
 -- @source table=raw_sector_function  sheet="SectorFunction"  must_cols="子网,网元ID,LDN,对象标识" optional=true fallback_cols="子网,网元ID,网元名称,LDN,对象标识"
--- @source table=raw_nr_cell          sheet="nrCell"          must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
--- @source table=raw_fdd_lte_cp       sheet="fdd_lte_cp"      must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
--- @source table=raw_nb_cp            sheet="nb_cp"           must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_nr_cell          sheet="nrCell"          must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,cid,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_fdd_lte_cp       sheet="fdd_lte_cp"      must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,cid,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
+-- @source table=raw_nb_cp            sheet="nb_cp"           must_cols="meid,bw,rru_key,bp_key" optional=true fallback_cols="subnet_id,meid,g_or_eNBId,tech,bw,cell_frequency,cell_frequencyBandList,cell_userLabel,NRPhysicalCellDUId,NRCarrierId,cid,EUtranCellFDDId,cellLocalId,cellId,cell_id,rru_key,bp_key,bp_slot,bp_name,cellPlmn"
 -- @source table=raw_bp_cap           sheet="bp_cap"          must_cols="设备名称,支持能力" optional=true fallback_cols="设备名称,支持能力"
 -- @source table=raw_capacity         sheet="capacity"        must_cols="设备功能模式,支持能力" optional=true fallback_cols="设备功能模式,支持能力"
 -- @source table=raw_equip_type       sheet="equip_type"      must_cols="硬件功能,设备类型" optional=true fallback_cols="硬件功能,设备类型"
@@ -44,13 +44,14 @@ CREATE OR REPLACE MACRO norm_tech_group(v, fallback_tech) AS
     ELSE fallback_tech
   END;
 
--- 2.1 网元主表 (ne_id = 子网-网元ID)
+-- 2.1 网元主表 (ne_id = 子网-网元ID，含网元类型)
 CREATE OR REPLACE TABLE stg_ne AS
 SELECT
   norm_id("子网") || '-' || norm_id("网元ID") AS ne_id,
   norm_id("子网") AS subnet_id,
   norm_id("网元ID") AS meid,
   COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
+  COALESCE(NULLIF(TRIM("网元类型"), ''), '—') AS ne_type,
   _source_file,
   _row_num
 FROM raw_managed_element
@@ -449,14 +450,14 @@ CREATE INDEX idx_rf_units_norm ON stg_rf_units_norm (ne_id, rf_id);
 
 -- ============================================================================
 -- 2.9 合并三制式载波表 (nrCell + fdd_lte_cp + nb_cp)
--- 使用显式列投影防止列序差异，且绝不因 FDD-LTE / NB 的 NRPhysicalCellDUId 为空而丢弃行
+-- nrCell 使用 NRPhysicalCellDUId / NRCarrierId；fdd_lte_cp 与 nb_cp 使用 cid 作为小区 ID（不区分载波与小区）
 -- ============================================================================
 CREATE OR REPLACE TABLE stg_all_carriers AS
 WITH union_raw AS (
   SELECT
     'NR' AS default_tech,
     subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
-    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId, cid,
     EUtranCellFDDId, cellLocalId, cellId, cell_id,
     rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
   FROM raw_nr_cell
@@ -464,7 +465,7 @@ WITH union_raw AS (
   SELECT
     'FDL' AS default_tech,
     subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
-    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId, cid,
     EUtranCellFDDId, cellLocalId, cellId, cell_id,
     rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
   FROM raw_fdd_lte_cp
@@ -472,7 +473,7 @@ WITH union_raw AS (
   SELECT
     'NB' AS default_tech,
     subnet_id, meid, g_or_eNBId, tech, bw, cell_frequency, cell_frequencyBandList,
-    cell_userLabel, NRPhysicalCellDUId, NRCarrierId,
+    cell_userLabel, NRPhysicalCellDUId, NRCarrierId, cid,
     EUtranCellFDDId, cellLocalId, cellId, cell_id,
     rru_key, bp_key, bp_slot, bp_name, cellPlmn, _source_file, _row_num
   FROM raw_nb_cp
@@ -500,30 +501,47 @@ cleaned AS (
     TRIM(COALESCE(u.cell_frequencyBandList, '')) AS freq_band,
     COALESCE(
       NULLIF(TRIM(u.cell_userLabel), ''),
-      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
-      NULLIF(TRIM(u.EUtranCellFDDId), ''),
-      NULLIF(TRIM(u.cellLocalId), ''),
-      NULLIF(TRIM(u.cellId), ''),
-      NULLIF(TRIM(u.cell_id), ''),
+      NULLIF(norm_id(u.cid), ''),
+      NULLIF(norm_id(u.NRPhysicalCellDUId), ''),
+      NULLIF(norm_id(u.EUtranCellFDDId), ''),
+      NULLIF(norm_id(u.cellLocalId), ''),
+      NULLIF(norm_id(u.cellId), ''),
+      NULLIF(norm_id(u.cell_id), ''),
       u.default_tech || '_ROW_' || CAST(u._row_num AS VARCHAR)
     ) AS cell_user_label,
-    -- 保留显式物理小区 ID（用于多载波超级小区聚合）；若缺失则退回唯一行标识避免误合并
-    COALESCE(
-      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
-      NULLIF(TRIM(u.EUtranCellFDDId), ''),
-      NULLIF(TRIM(u.cellLocalId), ''),
-      NULLIF(TRIM(u.cellId), ''),
-      NULLIF(TRIM(u.cell_id), '')
-    ) AS explicit_cell_id,
-    COALESCE(
-      NULLIF(TRIM(u.NRPhysicalCellDUId), ''),
-      NULLIF(TRIM(u.EUtranCellFDDId), ''),
-      NULLIF(TRIM(u.cellLocalId), ''),
-      NULLIF(TRIM(u.cellId), ''),
-      NULLIF(TRIM(u.cell_id), ''),
-      'ROW_' || CAST(u._row_num AS VARCHAR)
-    ) AS phys_cell_id,
-    COALESCE(NULLIF(TRIM(u.NRCarrierId), ''), '0') AS carrier_id,
+    -- FDD-LTE / NB 优先使用 cid；NR 优先使用 NRPhysicalCellDUId
+    CASE
+      WHEN u.default_tech IN ('FDL', 'NB') THEN
+        COALESCE(
+          NULLIF(norm_id(u.cid), ''),
+          NULLIF(norm_id(u.NRPhysicalCellDUId), ''),
+          NULLIF(norm_id(u.EUtranCellFDDId), ''),
+          NULLIF(norm_id(u.cellLocalId), ''),
+          NULLIF(norm_id(u.cellId), ''),
+          NULLIF(norm_id(u.cell_id), ''),
+          'ROW_' || CAST(u._row_num AS VARCHAR)
+        )
+      ELSE
+        COALESCE(
+          NULLIF(norm_id(u.NRPhysicalCellDUId), ''),
+          NULLIF(norm_id(u.cid), ''),
+          NULLIF(norm_id(u.EUtranCellFDDId), ''),
+          NULLIF(norm_id(u.cellLocalId), ''),
+          NULLIF(norm_id(u.cellId), ''),
+          NULLIF(norm_id(u.cell_id), ''),
+          'ROW_' || CAST(u._row_num AS VARCHAR)
+        )
+    END AS phys_cell_id,
+    -- 仅 NR 区分小区 ID 与载波 ID（同 NRPhysicalCellDUId 不同 NRCarrierId 构成超级小区）
+    CASE
+      WHEN u.default_tech = 'NR' AND NULLIF(norm_id(u.NRPhysicalCellDUId), '') IS NOT NULL
+        THEN norm_id(u.NRPhysicalCellDUId)
+      ELSE NULL
+    END AS nr_super_key,
+    CASE
+      WHEN u.default_tech IN ('FDL', 'NB') THEN ''
+      ELSE NULLIF(norm_id(u.NRCarrierId), '')
+    END AS carrier_id_nullable,
     TRIM(COALESCE(u.rru_key, '')) AS rru_key_raw,
     TRIM(COALESCE(u.bp_key, '')) AS bp_key,
     TRIM(COALESCE(u.bp_slot, '')) AS bp_slot,
@@ -538,33 +556,34 @@ cleaned AS (
 ranked AS (
   SELECT
     c.*,
+    COALESCE(c.carrier_id_nullable, '') AS carrier_id,
     CASE
-      WHEN c.explicit_cell_id IS NOT NULL
-        THEN COUNT(*) OVER (PARTITION BY c.ne_id, c.tech_group, c.explicit_cell_id)
+      WHEN c.nr_super_key IS NOT NULL
+        THEN COUNT(*) OVER (PARTITION BY c.ne_id, c.tech_group, c.nr_super_key)
       ELSE 1
     END AS carrier_cnt_in_cell,
     ROW_NUMBER() OVER (
       PARTITION BY c.ne_id, c.tech_group, c.phys_cell_id
-      ORDER BY TRY_CAST(c.carrier_id AS INTEGER) NULLS LAST, c.carrier_id, c._row_num
+      ORDER BY TRY_CAST(c.carrier_id_nullable AS INTEGER) NULLS LAST, c.carrier_id_nullable, c._row_num
     ) AS carrier_seq
   FROM cleaned c
 )
 SELECT
   r.*,
-  r.tech_group || '_' || r.phys_cell_id || '_C' || r.carrier_id || '_' || CAST(r.carrier_seq AS VARCHAR) || '_' || CAST(r._row_num AS VARCHAR) AS cell_uid,
+  r.tech_group || '_' || r.phys_cell_id || CASE WHEN r.carrier_id <> '' THEN '_C' || r.carrier_id ELSE '' END || '_' || CAST(r.carrier_seq AS VARCHAR) || '_' || CAST(r._row_num AS VARCHAR) AS cell_uid,
   CASE
-    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1
-      THEN r.tech_group || '_SC_' || r.explicit_cell_id
+    WHEN r.nr_super_key IS NOT NULL AND r.carrier_cnt_in_cell > 1
+      THEN r.tech_group || '_SC_' || r.nr_super_key
     ELSE NULL
   END AS super_cell_id,
   CASE
-    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1
-      THEN r.cell_user_label || ' [' || r.tech || ' 超级小区 · ID=' || r.explicit_cell_id || ']'
+    WHEN r.nr_super_key IS NOT NULL AND r.carrier_cnt_in_cell > 1
+      THEN r.cell_user_label || ' [' || r.tech || ' 超级小区 · ID=' || r.nr_super_key || ']'
     ELSE NULL
   END AS super_cell_name,
   CASE
-    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1 AND r.carrier_seq = 1 THEN 'PRIMARY'
-    WHEN r.explicit_cell_id IS NOT NULL AND r.carrier_cnt_in_cell > 1 THEN 'SECONDARY'
+    WHEN r.nr_super_key IS NOT NULL AND r.carrier_cnt_in_cell > 1 AND r.carrier_seq = 1 THEN 'PRIMARY'
+    WHEN r.nr_super_key IS NOT NULL AND r.carrier_cnt_in_cell > 1 THEN 'SECONDARY'
     ELSE 'NONE'
   END AS super_role
 FROM ranked r;
@@ -1121,6 +1140,7 @@ SELECT
   n.subnet_id AS "子网",
   n.meid AS "网元ID",
   n.ne_name AS "网元名称",
+  n.ne_type AS "网元类型",
   (SELECT COUNT(*) FROM stg_board_cap b WHERE b.ne_id = n.ne_id) AS "基带板数",
   (SELECT COUNT(*) FROM stg_bp_pool_cap p WHERE p.ne_id = n.ne_id) AS "基带资源数",
   (SELECT COUNT(*) FROM stg_sectors s WHERE s.ne_id = n.ne_id) AS "扇区数",
@@ -1159,7 +1179,7 @@ SELECT
   tech AS "制式",
   g_or_enb_id AS "gNB/eNB ID",
   phys_cell_id AS "小区ID",
-  carrier_id AS "载波ID",
+  COALESCE(NULLIF(carrier_id, ''), '—') AS "载波ID",
   cell_user_label AS "小区名称",
   CASE WHEN super_cell_id IS NOT NULL THEN '超级小区(' || super_role || ')' ELSE '单载波小区' END AS "超级小区形态",
   fmt_bw(bw_m) AS "带宽",
@@ -1181,7 +1201,7 @@ ORDER BY ne_id, tech_group, phys_cell_id, carrier_id;
 -- 5. 物化 6 张固定名称的前端展示契约视图（v_ui_*）
 -- ============================================================================
 
--- 5.1 v_ui_ne_list（移除扇区对象列表列）
+-- 5.1 v_ui_ne_list（含网元类型，移除扇区对象列表列）
 CREATE OR REPLACE TABLE v_ui_ne_list AS
 SELECT
   n.ne_id,
@@ -1189,6 +1209,7 @@ SELECT
     '子网', n.subnet_id,
     '网元ID', n.meid,
     '网元名称', n.ne_name,
+    '网元类型', n.ne_type,
     '基带板数', (SELECT COUNT(*) FROM stg_board_cap b WHERE b.ne_id = n.ne_id),
     '基带资源数', (SELECT COUNT(*) FROM stg_bp_pool_cap p WHERE p.ne_id = n.ne_id),
     '扇区数', (SELECT COUNT(*) FROM stg_sectors s WHERE s.ne_id = n.ne_id),
@@ -1459,7 +1480,7 @@ SELECT
     '制式', cr.tech,
     'gNB/eNB ID', cr.g_or_enb_id,
     '小区ID', cr.phys_cell_id,
-    '载波ID', cr.carrier_id,
+    '载波ID', COALESCE(NULLIF(cr.carrier_id, ''), '—'),
     '频段', cr.freq_band,
     '频点', cr.cell_frequency,
     'PLMN', cr.cell_plmn,
