@@ -13,7 +13,7 @@ function createWindow(): void {
     minWidth: 1200,
     minHeight: 740,
     backgroundColor: '#020617',
-    title: 'BaseStation-Inspector · 通信基站离线静态核查与级联拓扑平台',
+    title: 'BaseStation-Inspector',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,

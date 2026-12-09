@@ -34,7 +34,7 @@ watch(
       class="flex flex-1 flex-col items-center justify-center gap-2 text-xs text-slate-400"
     >
       <Loader2 class="h-6 w-6 animate-spin text-sky-400" />
-      <span>正在从内存 DuckDB 加载网元 {{ neId }} 的硬件级联与逻辑配置视图...</span>
+      <span>正在加载网元 {{ neId }} 拓扑...</span>
     </div>
 
     <!-- Error -->

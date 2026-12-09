@@ -9,7 +9,6 @@ import {
   FileSpreadsheet,
   FolderOpen,
   Play,
-  Sparkles,
   Table2,
   UploadCloud,
   X,
@@ -147,31 +146,10 @@ function handleDrop(event: DragEvent) {
       <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/90 px-4 py-2.5">
         <div class="flex items-center gap-2">
           <UploadCloud class="h-4 w-4 text-sky-400" />
-          <span class="text-xs font-semibold text-slate-100">
-            离线数据导入工作区（拖拽 CSV / Excel 网管表 + 1 个 .sql 场景模板至此）
-          </span>
+          <span class="text-xs font-semibold text-slate-100">数据导入</span>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            class="flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
-            :disabled="workspace.isBusy"
-            @click="workspace.loadExampleBundleAndPreflight('itbbu')"
-          >
-            <Sparkles class="h-3.5 w-3.5" />
-            <span>加载 itbbu信息核查 样例</span>
-          </button>
-
-          <button
-            type="button"
-            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-700 cursor-pointer"
-            :disabled="workspace.isBusy"
-            @click="workspace.loadExampleBundleAndPreflight('legacy')"
-          >
-            <span>4G/5G 通用样例</span>
-          </button>
-
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
@@ -202,7 +180,7 @@ function handleDrop(event: DragEvent) {
             @click="workspace.runPreflight()"
           >
             <Play class="h-3.5 w-3.5" />
-            <span>预检映射并构建</span>
+            <span>预检并构建</span>
           </button>
         </div>
       </div>
@@ -277,10 +255,10 @@ function handleDrop(event: DragEvent) {
 
     <!-- Built Results Workspace -->
     <template v-if="workspace.buildSummary">
-      <!-- KPI Summary Bar (Pure Static Metrics) -->
+      <!-- KPI Summary Bar -->
       <div class="grid shrink-0 grid-cols-2 gap-2.5 lg:grid-cols-5">
         <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
-          <div class="text-[11px] text-slate-400">已加载网元数 (静态)</div>
+          <div class="text-[11px] text-slate-400">网元数</div>
           <div class="mt-1 flex items-baseline justify-between">
             <span class="text-lg font-bold text-slate-100 tabular-nums">
               {{ workspace.buildSummary.neCount }}
@@ -290,13 +268,13 @@ function handleDrop(event: DragEvent) {
               class="text-[11px] font-medium text-sky-400 hover:text-sky-300 cursor-pointer"
               @click="workspace.setActiveTab('ne-list')"
             >
-              查看网元列表 →
+              网元列表 →
             </button>
           </div>
         </div>
 
         <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
-          <div class="text-[11px] text-slate-400">内存入库源表</div>
+          <div class="text-[11px] text-slate-400">源表数</div>
           <div class="mt-1 flex items-baseline gap-2">
             <span class="text-lg font-bold text-slate-100 tabular-nums">
               {{ workspace.buildSummary.loadedTables.length }}
@@ -311,7 +289,7 @@ function handleDrop(event: DragEvent) {
         </div>
 
         <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
-          <div class="text-[11px] text-slate-400">ERROR 级核查异常</div>
+          <div class="text-[11px] text-slate-400">ERROR 异常</div>
           <div class="mt-1 flex items-baseline gap-2">
             <span
               class="text-lg font-bold tabular-nums"
@@ -324,7 +302,7 @@ function handleDrop(event: DragEvent) {
         </div>
 
         <div class="rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
-          <div class="text-[11px] text-slate-400">全部核查命中 / 统计视图</div>
+          <div class="text-[11px] text-slate-400">核查命中 / 视图</div>
           <div class="mt-1 flex items-baseline gap-2 tabular-nums">
             <span class="text-lg font-bold text-amber-300">{{ workspace.totalCheckIssues }}</span>
             <span class="text-[11px] text-slate-400">
@@ -335,7 +313,7 @@ function handleDrop(event: DragEvent) {
 
         <div class="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-900/75 px-3.5 py-2.5">
           <div class="flex items-center justify-between text-[11px] text-slate-400">
-            <span>构建耗时 (纯内存)</span>
+            <span>构建耗时</span>
             <span class="tabular-nums text-emerald-400">{{ workspace.buildSummary.durationMs }} ms</span>
           </div>
           <button
@@ -344,7 +322,7 @@ function handleDrop(event: DragEvent) {
             @click="workspace.exportExcel()"
           >
             <Download class="h-3.5 w-3.5" />
-            <span>一键导出全部 Excel 报表</span>
+            <span>导出全部报表</span>
           </button>
         </div>
       </div>
@@ -404,40 +382,18 @@ function handleDrop(event: DragEvent) {
       </div>
     </template>
 
-    <!-- Empty Welcome State -->
+    <!-- Minimal Empty Drop State -->
     <div
       v-else
       class="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/35 p-8 text-center"
     >
       <div
-        class="flex h-14 w-14 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10 text-sky-400"
+        class="flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10 text-sky-400"
       >
-        <UploadCloud class="h-7 w-7" />
+        <UploadCloud class="h-6 w-6" />
       </div>
-      <h2 class="mt-4 text-base font-semibold text-slate-100">
-        准备开始离线基站静态核查与级联拓扑分析
-      </h2>
-      <p class="mt-1.5 max-w-xl text-xs leading-relaxed text-slate-400">
-        将多张 4G/5G 网管导出的 CSV / Excel 数据表与开发者编写的 <code>.sql</code>
-        场景模板拖入上方区域，系统将在隔离的 <code>utilityProcess</code> 内存 DuckDB (<code>:memory:</code>)
-        中自动完成编码探测、表头识别、静态容量核算、规则核查与拓扑视图构建。
-      </p>
-      <div class="mt-5 flex flex-wrap items-center justify-center gap-3">
-        <button
-          type="button"
-          class="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 cursor-pointer"
-          @click="workspace.loadExampleBundleAndPreflight('itbbu')"
-        >
-          <Sparkles class="h-4 w-4" />
-          <span>一键体验 itbbu信息核查 演示样例（多工作表自动索引）</span>
-        </button>
-        <button
-          type="button"
-          class="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-          @click="workspace.loadExampleBundleAndPreflight('legacy')"
-        >
-          <span>4G/5G 通用 CSV 样例</span>
-        </button>
+      <div class="mt-3 text-sm font-medium text-slate-300">
+        拖入数据文件（CSV / Excel）与 .sql 模板至上方导入区
       </div>
     </div>
 

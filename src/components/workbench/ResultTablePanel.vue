@@ -1,7 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Download, ExternalLink, Search } from 'lucide-vue-next';
-import type { PagedTableResult, ResultDatasetMeta } from '@shared/types';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  Filter,
+  Search,
+  X,
+} from 'lucide-vue-next';
+import type { ColumnFilterSpec, PagedTableResult, ResultDatasetMeta } from '@shared/types';
+import ColumnFilterPopover from '@/components/common/ColumnFilterPopover.vue';
 
 const props = defineProps<{
   dataset: ResultDatasetMeta;
@@ -15,17 +27,42 @@ const emit = defineEmits<{
 const search = ref('');
 const page = ref(1);
 const pageSize = ref(50);
+const sortBy = ref<string>('');
+const sortDir = ref<'asc' | 'desc'>('asc');
+const columnFilters = ref<Record<string, ColumnFilterSpec>>({});
+
+const activeFilterCol = ref<string | null>(null);
+const filterAnchorRect = ref<{ top: number; left: number; width: number; height: number } | null>(
+  null
+);
+
 const loading = ref(false);
 const error = ref<string | null>(null);
 const result = ref<PagedTableResult>({
   columns: [],
   rows: [],
+  columnValues: {},
   total: 0,
   page: 1,
   pageSize: 50,
 });
 
+const activeFilterCount = computed(() => Object.keys(columnFilters.value).length);
+
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function serializePlainFilters(): Record<string, ColumnFilterSpec> | undefined {
+  const entries = Object.entries(columnFilters.value);
+  if (entries.length === 0) return undefined;
+  const out: Record<string, ColumnFilterSpec> = {};
+  for (const [col, spec] of entries) {
+    out[col] = {
+      keyword: spec.keyword ? String(spec.keyword) : undefined,
+      values: spec.values ? Array.from(spec.values, String) : undefined,
+    };
+  }
+  return out;
+}
 
 async function fetchPage() {
   loading.value = true;
@@ -36,6 +73,9 @@ async function fetchPage() {
       page: page.value,
       pageSize: pageSize.value,
       search: search.value,
+      sortBy: sortBy.value || undefined,
+      sortDir: sortBy.value ? sortDir.value : undefined,
+      filters: serializePlainFilters(),
     });
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
@@ -44,11 +84,60 @@ async function fetchPage() {
   }
 }
 
+function toggleSort(col: string) {
+  if (sortBy.value !== col) {
+    sortBy.value = col;
+    sortDir.value = 'asc';
+  } else if (sortDir.value === 'asc') {
+    sortDir.value = 'desc';
+  } else {
+    sortBy.value = '';
+    sortDir.value = 'asc';
+  }
+  page.value = 1;
+  fetchPage();
+}
+
+function openFilterPopover(col: string, event: MouseEvent) {
+  const target = event.currentTarget as HTMLElement | null;
+  if (!target) return;
+  const rect = target.getBoundingClientRect();
+  filterAnchorRect.value = {
+    top: rect.top,
+    left: rect.left,
+    width: rect.width,
+    height: rect.height,
+  };
+  activeFilterCol.value = col;
+}
+
+function applyColumnFilter(spec: ColumnFilterSpec | null) {
+  if (!activeFilterCol.value) return;
+  const next = { ...columnFilters.value };
+  if (!spec) {
+    delete next[activeFilterCol.value];
+  } else {
+    next[activeFilterCol.value] = spec;
+  }
+  columnFilters.value = next;
+  page.value = 1;
+  fetchPage();
+}
+
+function clearAllFilters() {
+  columnFilters.value = {};
+  page.value = 1;
+  fetchPage();
+}
+
 watch(
   () => props.dataset.tableName,
   () => {
     page.value = 1;
     search.value = '';
+    sortBy.value = '';
+    sortDir.value = 'asc';
+    columnFilters.value = {};
     fetchPage();
   },
   { immediate: true }
@@ -77,13 +166,13 @@ function formatCell(val: unknown): string {
 }
 
 function extractNeIdFromRow(row: Record<string, unknown>): string | null {
-  const directKeys = ['网元键(子网-网元ID)', 'ne_id', 'NE_ID'];
+  const directKeys = ['_ne_id', '网元键(子网-网元ID)', 'ne_id', 'NE_ID'];
   for (const k of directKeys) {
     const val = String(row[k] ?? '').trim();
     if (val) return val;
   }
   const subnet = String(row['子网'] ?? row['subnet_id'] ?? '').trim();
-  const meid = String(row['网元ID'] ?? row['meid'] ?? '').trim();
+  const meid = String(row['网元ID'] ?? row['网元id'] ?? row['meid'] ?? '').trim();
   if (subnet && meid) return `${subnet}-${meid}`;
   if (meid) return meid;
 
@@ -104,6 +193,40 @@ function handleRowClick(row: Record<string, unknown>) {
   if (neId) {
     emit('open-ne', { neId, row });
   }
+}
+
+function isNeIdColumn(col: string): boolean {
+  return col === '网元id' || col === '网元ID' || col === '网元键(子网-网元ID)' || col === 'ne_id';
+}
+
+const CHIP_COLUMNS = new Set(['已开通', '支持能力', '总容量', '剩余容量']);
+
+function splitChipItems(col: string, val: unknown): string[] | null {
+  if (!CHIP_COLUMNS.has(col)) return null;
+  const str = formatCell(val).trim();
+  if (!str) return null;
+  if (str === '未开通' || str === '未配置能力' || str === '—') return null;
+  return str
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function chipClass(item: string): string {
+  const u = item.toUpperCase();
+  if (item.includes('超配')) {
+    return 'border-rose-500/50 bg-rose-500/15 text-rose-200 font-semibold';
+  }
+  if (u.startsWith('NR') || u.startsWith('TNR') || u.startsWith('5G')) {
+    return 'border-sky-500/40 bg-sky-500/12 text-sky-200';
+  }
+  if (u.startsWith('FDL') || u.startsWith('FDD') || u.startsWith('LTE')) {
+    return 'border-indigo-500/40 bg-indigo-500/12 text-indigo-200';
+  }
+  if (u.startsWith('NB')) {
+    return 'border-emerald-500/40 bg-emerald-500/12 text-emerald-200';
+  }
+  return 'border-slate-700 bg-slate-800/80 text-slate-200';
 }
 
 function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'normal' {
@@ -148,15 +271,25 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
           v-else
           class="rounded bg-indigo-500/20 border border-indigo-500/40 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300"
         >
-          VIEW
+          报表
         </span>
         <h3 class="text-xs font-semibold text-slate-100">{{ dataset.title }}</h3>
         <span class="text-[11px] text-slate-400 tabular-nums">
-          (共 {{ result.total }} 条记录)
+          (共 {{ result.total }} 条)
         </span>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          v-if="activeFilterCount > 0"
+          type="button"
+          class="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-xs text-sky-300 hover:bg-sky-500/25 cursor-pointer"
+          @click="clearAllFilters"
+        >
+          <X class="h-3 w-3" />
+          <span>清除筛选 ({{ activeFilterCount }})</span>
+        </button>
+
         <div class="relative">
           <Search
             class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
@@ -187,13 +320,16 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
         v-else-if="!loading && result.rows.length === 0"
         class="flex h-40 flex-col items-center justify-center text-xs text-slate-500"
       >
-        <span v-if="dataset.kind === 'check' && !search" class="text-emerald-400">
-          ✓ 该项静态核查未发现异常记录
+        <span
+          v-if="dataset.kind === 'check' && !search && activeFilterCount === 0"
+          class="text-emerald-400"
+        >
+          ✓ 该项核查未发现异常记录
         </span>
         <span v-else>暂无匹配数据</span>
       </div>
       <table v-else class="w-full border-collapse text-left text-xs">
-        <thead class="sticky top-0 z-10 bg-slate-950/95 text-[11px] text-slate-400">
+        <thead class="sticky top-0 z-10 bg-slate-950/95 text-[11px] text-slate-400 select-none">
           <tr>
             <th
               class="w-10 border-b border-r border-slate-800 px-2.5 py-2 text-center font-medium"
@@ -205,7 +341,31 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
               :key="col"
               class="whitespace-nowrap border-b border-r border-slate-800 px-3 py-2 font-medium"
             >
-              {{ col }}
+              <div class="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-1 hover:text-slate-100 cursor-pointer"
+                  @click="toggleSort(col)"
+                >
+                  <span>{{ col }}</span>
+                  <ArrowUp v-if="sortBy === col && sortDir === 'asc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowDown v-else-if="sortBy === col && sortDir === 'desc'" class="h-3 w-3 text-sky-400" />
+                  <ArrowUpDown v-else class="h-3 w-3 opacity-35" />
+                </button>
+                <button
+                  type="button"
+                  class="rounded p-0.5 transition-colors cursor-pointer"
+                  :class="
+                    columnFilters[col]
+                      ? 'bg-sky-500/20 text-sky-400'
+                      : 'text-slate-500 hover:bg-slate-800 hover:text-slate-200'
+                  "
+                  :title="`筛选 ${col}`"
+                  @click.stop="openFilterPopover(col, $event)"
+                >
+                  <Filter class="h-3 w-3" />
+                </button>
+              </div>
             </th>
             <th
               v-if="hasNavigableNe"
@@ -238,10 +398,37 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
             <td
               v-for="col in result.columns"
               :key="col"
-              class="max-w-xs truncate border-r border-slate-800/60 px-3 py-1.5 tabular-nums"
+              class="border-r border-slate-800/60 px-3 py-1.5 tabular-nums"
+              :class="CHIP_COLUMNS.has(col) ? 'min-w-[180px]' : 'max-w-xs truncate'"
               :title="formatCell(row[col])"
             >
-              {{ formatCell(row[col]) }}
+              <!-- Clickable NE ID cell -->
+              <button
+                v-if="isNeIdColumn(col) && extractNeIdFromRow(row)"
+                type="button"
+                class="font-mono font-semibold text-sky-300 underline decoration-sky-500/50 hover:text-sky-200 cursor-pointer"
+                @click.stop="handleRowClick(row)"
+              >
+                {{ formatCell(row[col]) }}
+              </button>
+
+              <!-- Separated Textbox Pills for Multi-RAT Carriers / Capacity -->
+              <div
+                v-else-if="splitChipItems(col, row[col])"
+                class="flex flex-wrap gap-1"
+              >
+                <span
+                  v-for="(chip, cIdx) in splitChipItems(col, row[col])"
+                  :key="cIdx"
+                  class="inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] whitespace-nowrap"
+                  :class="chipClass(chip)"
+                >
+                  {{ chip }}
+                </span>
+              </div>
+
+              <!-- Normal text cell -->
+              <span v-else>{{ formatCell(row[col]) }}</span>
             </td>
             <td
               v-if="hasNavigableNe"
@@ -299,5 +486,16 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
         </button>
       </div>
     </div>
+
+    <!-- Column Header Filter Popover -->
+    <ColumnFilterPopover
+      :open="activeFilterCol !== null"
+      :column="activeFilterCol || ''"
+      :anchor-rect="filterAnchorRect"
+      :available-values="activeFilterCol ? (result.columnValues?.[activeFilterCol] ?? []) : []"
+      :model-value="activeFilterCol ? columnFilters[activeFilterCol] : undefined"
+      @close="activeFilterCol = null"
+      @apply="applyColumnFilter"
+    />
   </div>
 </template>

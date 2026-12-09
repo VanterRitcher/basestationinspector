@@ -144,16 +144,12 @@ function handleConfirm() {
       <div class="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
         <div>
           <h2 class="text-sm font-semibold text-slate-100">
-            数据源映射预检确认 · {{ preflight.template.templateName }}
+            数据源映射预检 · {{ preflight.template.templateName }}
           </h2>
           <p class="mt-0.5 text-xs text-slate-400">
-            已解析 {{ preflight.template.sources.length }} 张所需工作表声明、{{
-              preflight.template.checksCount
-            }}
-            条核查规则、{{ preflight.template.viewsCount }} 个统计视图；扫描到
-            {{ preflight.candidates.length }} 个工作表候选
+            {{ preflight.template.sources.length }} 张源表 · {{ preflight.candidates.length }} 个工作表候选
             <span v-if="ignoredSheetCount > 0" class="text-sky-300">
-              （已自动忽略 {{ ignoredSheetCount }} 个模板无需处理的无关工作表）
+              （忽略 {{ ignoredSheetCount }} 个无关表）
             </span>
           </p>
         </div>
@@ -310,10 +306,7 @@ function handleConfirm() {
             class="mt-2.5 rounded border border-slate-800/80 bg-slate-900/70 px-2.5 py-2"
           >
             <div class="mb-1 flex items-center justify-between text-[10px] text-slate-400">
-              <span>
-                检测到表头字段（第 {{ formRows[m.directive.table].headerRowIndex + 1 }} 行 · 自动注入
-                <code>_source_file</code>, <code>_row_num</code>）
-              </span>
+              <span>第 {{ formRows[m.directive.table].headerRowIndex + 1 }} 行表头</span>
               <span>{{ getCandidate(m.directive.table)!.encoding }}</span>
             </div>
             <div class="flex flex-wrap gap-1">
@@ -342,34 +335,28 @@ function handleConfirm() {
       </div>
 
       <!-- Footer -->
-      <div class="flex items-center justify-between border-t border-slate-800 bg-slate-900 px-5 py-3">
-        <div class="text-xs text-slate-400">
-          构建过程在隔离的 <code>utilityProcess</code> 内存 DuckDB (<code>:memory:</code>)
-          中执行，不会写入任何本地数据库文件。
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="rounded-md border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-            @click="emit('close')"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            class="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
-            :class="
-              canConfirm && !busy
-                ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
-                : 'bg-slate-700 text-slate-400 cursor-not-allowed'
-            "
-            :disabled="!canConfirm || busy"
-            @click="handleConfirm"
-          >
-            <Play class="h-3.5 w-3.5" />
-            <span>{{ busy ? '构建中...' : '开始构建内存库并核查' }}</span>
-          </button>
-        </div>
+      <div class="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900 px-5 py-3">
+        <button
+          type="button"
+          class="rounded-md border border-slate-700 bg-slate-800 px-3.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
+          @click="emit('close')"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          class="flex items-center gap-1.5 rounded-md px-4 py-1.5 text-xs font-semibold transition-colors cursor-pointer"
+          :class="
+            canConfirm && !busy
+              ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+              : 'bg-slate-700 text-slate-400 cursor-not-allowed'
+          "
+          :disabled="!canConfirm || busy"
+          @click="handleConfirm"
+        >
+          <Play class="h-3.5 w-3.5" />
+          <span>{{ busy ? '构建中...' : '开始构建并核查' }}</span>
+        </button>
       </div>
     </div>
   </div>

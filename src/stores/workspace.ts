@@ -10,7 +10,7 @@ import { useTopologyStore } from './topology';
 
 export interface WorkspaceTab {
   id: string;
-  kind: 'workbench' | 'ne-list' | 'ne-detail';
+  kind: 'workbench' | 'ne-list' | 'ne-detail' | 'developer';
   title: string;
   closable: boolean;
   neId?: string;
@@ -91,34 +91,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  async function loadExampleBundleAndPreflight(bundleId: 'itbbu' | 'legacy' = 'itbbu') {
-    clearError();
-    isBusy.value = true;
-    busyText.value =
-      bundleId === 'itbbu'
-        ? '正在加载 itbbu信息核查 演示样例并按工作表名索引预检...'
-        : '正在加载内置 4G/5G 共模基站演示样例并执行预检...';
-    try {
-      const bundle = await window.bsiApi.getExampleBundle(bundleId);
-      const rawSqlPath = String(bundle.sqlPath);
-      const rawDataPaths = [...bundle.dataFilePaths];
-      sqlPath.value = rawSqlPath;
-      dataFilePaths.value = [...rawDataPaths];
-      const result = await window.bsiApi.preflight({
-        sqlPath: rawSqlPath,
-        dataFilePaths: rawDataPaths,
-      });
-      preflightResult.value = result;
-      preflightModalOpen.value = true;
-      await refreshSessionStatus();
-    } catch (err) {
-      errorMessage.value = err instanceof Error ? err.message : String(err);
-    } finally {
-      isBusy.value = false;
-      busyText.value = '';
-    }
-  }
-
   async function runPreflight() {
     clearError();
     if (!sqlPath.value) {
@@ -131,7 +103,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     isBusy.value = true;
-    busyText.value = '正在后台工作进程中探测文件编码与智能表头匹配...';
+    busyText.value = '正在预检文件与工作表映射...';
     try {
       const result = await window.bsiApi.preflight({
         sqlPath: sqlPath.value,
@@ -152,7 +124,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (!sqlPath.value) return;
     clearError();
     isBusy.value = true;
-    busyText.value = '正在内存 DuckDB (:memory:) 中入库并执行核查脚本...';
+    busyText.value = '正在构建数据并执行核查...';
     try {
       const plainMappings: ConfirmedSourceMapping[] = mappings.map((m) => ({
         table: String(m.table),
@@ -177,7 +149,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       preflightModalOpen.value = false;
       await refreshSessionStatus();
       showToast(
-        `内存构建完成 (${summary.durationMs} ms) · 已加载 ${summary.neCount} 个网元，${summary.checks.length} 项核查规则`
+        `构建完成 (${summary.durationMs} ms) · ${summary.neCount} 个网元，${summary.checks.length} 项核查`
       );
     } catch (err) {
       errorMessage.value = err instanceof Error ? err.message : String(err);
@@ -214,7 +186,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function resetWorkspace() {
     clearError();
     isBusy.value = true;
-    busyText.value = '正在销毁内存 DuckDB 连接并终止后台工作进程...';
+    busyText.value = '正在清空数据...';
     try {
       const status = await window.bsiApi.resetSession();
       sessionStatus.value = status;
@@ -229,7 +201,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
       tabs.value = tabs.value.filter((t) => !t.closable);
       activeTabId.value = 'workbench';
-      showToast('已彻底清空内存数据库并销毁工作进程（零数据落盘残留）');
+      showToast('已清空数据并重置工作区');
     } catch (err) {
       errorMessage.value = err instanceof Error ? err.message : String(err);
     } finally {
@@ -248,6 +220,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         title: displayName ? `${displayName} (${neId})` : neId,
         closable: true,
         neId,
+      });
+    }
+    activeTabId.value = tabId;
+  }
+
+  function openDeveloperTab() {
+    const tabId = 'developer';
+    const existing = tabs.value.find((t) => t.id === tabId);
+    if (!existing) {
+      tabs.value.push({
+        id: tabId,
+        kind: 'developer',
+        title: '开发者模式',
+        closable: true,
       });
     }
     activeTabId.value = tabId;
@@ -296,12 +282,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     removeDataFile,
     setSqlPath,
     refreshSessionStatus,
-    loadExampleBundleAndPreflight,
     runPreflight,
     confirmAndBuild,
     exportExcel,
     resetWorkspace,
     openNeTab,
+    openDeveloperTab,
     closeTab,
     setActiveTab,
   };

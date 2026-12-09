@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import ExcelJS from 'exceljs';
 import type { BoardRatCapacity, RfCarrierSummaryItem } from '../shared/types';
 import { InMemoryDuckDBEngine } from '../electron/worker/duckdbEngine';
+import { exportDatasetsToExcel } from '../electron/worker/excelExporter';
 
 async function main() {
   const itbbuDir = path.resolve(__dirname, '..', 'examples', 'itbbu_inspection');
@@ -18,7 +21,17 @@ async function main() {
   const pf = engine.preflight(sqlPath, dataFilePaths);
 
   assert.equal(pf.template.templateName, 'itbbu信息核查');
-  assert.equal(pf.template.sources.length, 11, 'Should parse 11 @source worksheet directives');
+  assert.equal(pf.template.sources.length, 11, 'Should parse 11 @source worksheet directives (with CPList, without bp_cap)');
+  assert.equal(
+    pf.template.sources.some((s) => s.sheet === 'bp_cap'),
+    false,
+    'bp_cap must be removed from template'
+  );
+  assert.equal(
+    pf.template.sources.some((s) => s.sheet === 'CPList'),
+    true,
+    'CPList must be declared in template'
+  );
   assert.equal(pf.candidates.length, 12, '3 workbooks contain 12 total sheets (11 needed + 1 ignored)');
 
   for (const m of pf.mappings) {
@@ -44,7 +57,47 @@ async function main() {
   assert.equal(summary.warnings.length, 0, `Expected 0 contract view warnings, got: ${summary.warnings.join('; ')}`);
   assert.equal(summary.neCount, 2, 'Two NEs with same meid=123456 in subnets 101 & 102 must remain distinct');
   assert.equal(summary.checks.length, 5);
-  assert.equal(summary.views.length, 3);
+  assert.equal(summary.views.length, 4, 'Should include 容量核查 + 3 summary views');
+
+  const capCheckView = summary.views.find((v) => v.id === 'view_capacity_check');
+  assert.ok(capCheckView && capCheckView.title === '容量核查', 'Must materialize 容量核查 report');
+
+  const capRows = await engine.queryDataset({
+    tableName: capCheckView.tableName,
+    page: 1,
+    pageSize: 50,
+    sortBy: '基带板型号',
+    sortDir: 'asc',
+  });
+  assert.deepEqual(
+    capRows.columns,
+    ['网元id', '基带板型号', '支持能力', '个数', '总容量', '已开通', '剩余容量'],
+    '容量核查 must expose exact 7 requested columns without internal _ne_id'
+  );
+  assert.ok(capRows.rows.every((r) => Boolean(r._ne_id)), 'Every 容量核查 row must carry internal _ne_id for jump');
+
+  // Verify column filtering on 容量核查
+  const capFiltered = await engine.queryDataset({
+    tableName: capCheckView.tableName,
+    page: 1,
+    pageSize: 50,
+    filters: { 基带板型号: { values: ['VBPc5'] } },
+  });
+  assert.ok(capFiltered.total >= 1 && capFiltered.rows.every((r) => r['基带板型号'] === 'VBPc5'));
+
+  // Verify Excel export of 容量核查 excludes _ne_id
+  const tmpXlsx = path.join(os.tmpdir(), `bsi_cap_check_${Date.now()}.xlsx`);
+  try {
+    await exportDatasetsToExcel(engine, tmpXlsx, ['view_capacity_check']);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(tmpXlsx);
+    const ws = wb.getWorksheet('容量核查');
+    assert.ok(ws, 'Exported workbook must contain sheet 容量核查');
+    const exportedHeaders = (ws.getRow(1).values as unknown[]).slice(1);
+    assert.deepEqual(exportedHeaders, ['网元id', '基带板型号', '支持能力', '个数', '总容量', '已开通', '剩余容量']);
+  } finally {
+    if (fs.existsSync(tmpXlsx)) fs.unlinkSync(tmpXlsx);
+  }
 
   const chkOrphan = summary.checks.find((c) => c.id === 'chk_orphan_rf');
   const chkOverCap = summary.checks.find((c) => c.id === 'chk_over_capacity');
@@ -74,7 +127,14 @@ async function main() {
     ['101-123456', '102-123456'],
     'Sorting by 载波总数 desc should put 8-carrier NE first'
   );
-  console.log('  ✓ NE list column cleanup & numeric-aware sorting verified');
+  const neFiltered = await engine.queryNeList({
+    page: 1,
+    pageSize: 20,
+    filters: { 网元类型: { values: ['ITBBU(NR)'] } },
+  });
+  assert.equal(neFiltered.total, 1);
+  assert.equal(neFiltered.items[0].ne_id, '102-123456');
+  console.log('  ✓ NE list column cleanup, sorting, per-column filtering & 容量核查 export verified');
 
   console.log('[itbbu-test] 4. Verifying per-RAT BBU capacity, RF active carriers (no cap check), and FDL/NB ingestion...');
   const topo = await engine.queryNeTopology('101-123456');
@@ -124,12 +184,24 @@ async function main() {
   assert.equal(nbCell?.ext['载波ID'], '—', 'NB cell has no NR carrier ID');
   assert.equal(nbCell?.configured_bandwidth, '0.18M', 'NB bandwidth 0.18M must not truncate to 0M');
 
+  // Verify CPList authoritative SuperCell primary/secondary role:
+  // In CPList fixture, Cell 101 has Carrier 2 -> part 0 (PRIMARY) and Carrier 1 -> part 1 (SECONDARY)
+  const scCarrier2 = topo.cells.find((c) => c.ext['小区ID'] === '101' && c.ext['载波ID'] === '2');
+  const scCarrier1 = topo.cells.find((c) => c.ext['小区ID'] === '101' && c.ext['载波ID'] === '1');
+  assert.equal(scCarrier2?.super_cell_id, 'NR_SC_101');
+  assert.equal(scCarrier2?.super_role, 'PRIMARY', 'CPList 小区部分标识=0 must designate PRIMARY');
+  assert.equal(scCarrier2?.ext['cp_part_id'], 0);
+  assert.equal(scCarrier2?.trace.length, 2, 'Matched CPList carrier should include both nrCell and CPList trace');
+  assert.equal(scCarrier1?.super_cell_id, 'NR_SC_101');
+  assert.equal(scCarrier1?.super_role, 'SECONDARY', 'CPList 小区部分标识=1 must designate SECONDARY');
+  assert.equal(scCarrier1?.ext['cp_part_id'], 1);
+
   const crossCell = topo.cells.find((c) => c.ext['小区ID'] === '103');
   assert.equal(crossCell?.is_cross_board, true);
   assert.equal(crossCell?.alerts[0]?.level, 'INFO');
 
   engine.destroy();
-  console.log('  ✓ Multi-RAT capacity, RF carrier summary, FDL/NB ingestion (incl. blank NRPhysicalCellDUId & 0.18M) verified!');
+  console.log('  ✓ CPList SuperCell roles, capacity-only BBU check, RF carrier summary, and FDL/NB cid verified!');
   console.log('\nALL ITBBU TESTS PASSED ✓');
 }
 

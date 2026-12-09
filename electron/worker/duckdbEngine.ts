@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import type {
   AlertItem,
   BuildSummary,
+  ColumnFilterSpec,
   ConfirmedSourceMapping,
   NeListQuery,
   NeListResult,
@@ -85,6 +86,69 @@ const REQUIRED_UI_VIEWS = [
   'v_ui_fibers',
   'v_ui_cells',
 ] as const;
+
+const INTERNAL_HIDDEN_COLUMNS = new Set(['_ne_id']);
+const MAX_DISTINCT_FILTER_VALUES = 200;
+
+function cellToFilterString(val: unknown): string {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object') return JSON.stringify(val);
+  return String(val).trim();
+}
+
+function compareDisplayValues(rawA: unknown, rawB: unknown, dir: 1 | -1): number {
+  const strA = cellToFilterString(rawA);
+  const strB = cellToFilterString(rawB);
+  const emptyA = strA === '' || strA === '—';
+  const emptyB = strB === '' || strB === '—';
+  if (emptyA && emptyB) return 0;
+  if (emptyA) return 1;
+  if (emptyB) return -1;
+
+  const numA = Number(strA.replace(/[%M]$/i, ''));
+  const numB = Number(strB.replace(/[%M]$/i, ''));
+  if (Number.isFinite(numA) && Number.isFinite(numB) && numA !== numB) {
+    return (numA - numB) * dir;
+  }
+  return strA.localeCompare(strB, 'zh-CN', { numeric: true }) * dir;
+}
+
+function matchesColumnFilters(
+  getVal: (col: string) => unknown,
+  filters?: Record<string, ColumnFilterSpec>
+): boolean {
+  if (!filters) return true;
+  for (const [col, spec] of Object.entries(filters)) {
+    if (!spec) continue;
+    const valStr = cellToFilterString(getVal(col));
+    if (spec.values && spec.values.length > 0) {
+      if (!spec.values.includes(valStr)) return false;
+    }
+    const kw = (spec.keyword ?? '').trim().toLowerCase();
+    if (kw && !valStr.toLowerCase().includes(kw)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function collectDistinctValues(
+  columns: string[],
+  rowCount: number,
+  getCell: (rowIndex: number, col: string) => unknown
+): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  for (const col of columns) {
+    const set = new Set<string>();
+    for (let i = 0; i < rowCount; i++) {
+      const s = cellToFilterString(getCell(i, col));
+      set.add(s);
+      if (set.size >= MAX_DISTINCT_FILTER_VALUES) break;
+    }
+    result[col] = Array.from(set).sort((a, b) => compareDisplayValues(a, b, 1));
+  }
+  return result;
+}
 
 export class InMemoryDuckDBEngine {
   private instance: DuckDBInstance | null = null;
@@ -443,37 +507,45 @@ export class InMemoryDuckDBEngine {
       throw new Error(`未找到已物化的结果数据集: ${query.tableName}`);
     }
 
+    const visibleColumns = dataset.columns.filter((c) => !INTERNAL_HIDDEN_COLUMNS.has(c));
+    const dataReader = await conn.runAndReadAll(
+      `SELECT * FROM ${quoteIdent(dataset.tableName)}`
+    );
+    const allRows = dataReader.getRowObjectsJson() as Record<string, unknown>[];
+
+    const columnValues = collectDistinctValues(
+      visibleColumns,
+      allRows.length,
+      (idx, col) => allRows[idx][col]
+    );
+
+    const search = (query.search ?? '').trim().toLowerCase();
+    const filtered = allRows.filter((row) => {
+      if (search) {
+        const hit = visibleColumns.some((col) =>
+          cellToFilterString(row[col]).toLowerCase().includes(search)
+        );
+        if (!hit) return false;
+      }
+      return matchesColumnFilters((col) => row[col], query.filters);
+    });
+
+    const sortBy = (query.sortBy ?? '').trim();
+    const sortDir: 1 | -1 = query.sortDir === 'desc' ? -1 : 1;
+    const sorted =
+      sortBy && visibleColumns.includes(sortBy)
+        ? [...filtered].sort((a, b) => compareDisplayValues(a[sortBy], b[sortBy], sortDir))
+        : filtered;
+
     const page = Math.max(1, query.page || 1);
     const pageSize = Math.max(1, Math.min(500, query.pageSize || 50));
     const offset = (page - 1) * pageSize;
-    const search = (query.search ?? '').trim();
-
-    let whereSql = '';
-    const params: string[] = [];
-    if (search && dataset.columns.length > 0) {
-      const conds = dataset.columns.map(
-        (col) => `COALESCE(CAST(${quoteIdent(col)} AS VARCHAR), '') ILIKE $1`
-      );
-      whereSql = `WHERE ${conds.join(' OR ')}`;
-      params.push(`%${search}%`);
-    }
-
-    const countReader = await conn.runAndReadAll(
-      `SELECT COUNT(*) AS cnt FROM ${quoteIdent(dataset.tableName)} ${whereSql}`,
-      params.length > 0 ? params : undefined
-    );
-    const total = toNumber(countReader.getRowObjectsJson()[0]?.cnt, 0);
-
-    const dataReader = await conn.runAndReadAll(
-      `SELECT * FROM ${quoteIdent(dataset.tableName)} ${whereSql} LIMIT ${pageSize} OFFSET ${offset}`,
-      params.length > 0 ? params : undefined
-    );
-    const rows = dataReader.getRowObjectsJson() as Record<string, unknown>[];
 
     return {
-      columns: dataset.columns,
-      rows,
-      total,
+      columns: visibleColumns,
+      rows: sorted.slice(offset, offset + pageSize),
+      columnValues,
+      total: sorted.length,
       page,
       pageSize,
     };
@@ -519,40 +591,40 @@ export class InMemoryDuckDBEngine {
       };
     });
 
+    const dynamicColumns = Array.from(dynamicKeySet);
+    const columnValues = collectDistinctValues(
+      dynamicColumns,
+      allItems.length,
+      (idx, col) => allItems[idx].ext[col]
+    );
+
     const search = (query.search ?? '').trim().toLowerCase();
-    const filtered = search
-      ? allItems.filter((item) => {
-          if (item.ne_id.toLowerCase().includes(search)) return true;
-          return Object.values(item.ext).some((v) =>
-            String(v ?? '')
-              .toLowerCase()
-              .includes(search)
+    const filtered = allItems.filter((item) => {
+      if (search) {
+        const hit =
+          item.ne_id.toLowerCase().includes(search) ||
+          Object.values(item.ext).some((v) =>
+            cellToFilterString(v).toLowerCase().includes(search)
           );
-        })
-      : allItems;
+        if (!hit) return false;
+      }
+      return matchesColumnFilters(
+        (col) => (col === 'ne_id' ? item.ne_id : item.ext[col]),
+        query.filters
+      );
+    });
 
-    // Optional full-dataset sorting before pagination (numeric-aware + zh-CN localeCompare)
+    // Full-dataset sorting before pagination (numeric-aware + zh-CN localeCompare)
     const sortBy = (query.sortBy ?? '').trim();
-    const sortDir = query.sortDir === 'desc' ? -1 : 1;
+    const sortDir: 1 | -1 = query.sortDir === 'desc' ? -1 : 1;
     const sorted = sortBy
-      ? [...filtered].sort((a, b) => {
-          const rawA = sortBy === 'ne_id' ? a.ne_id : a.ext[sortBy];
-          const rawB = sortBy === 'ne_id' ? b.ne_id : b.ext[sortBy];
-          const emptyA = rawA === null || rawA === undefined || String(rawA).trim() === '' || rawA === '—';
-          const emptyB = rawB === null || rawB === undefined || String(rawB).trim() === '' || rawB === '—';
-          if (emptyA && emptyB) return 0;
-          if (emptyA) return 1;
-          if (emptyB) return -1;
-
-          const numA = Number(String(rawA).replace(/[%M]$/i, ''));
-          const numB = Number(String(rawB).replace(/[%M]$/i, ''));
-          if (Number.isFinite(numA) && Number.isFinite(numB)) {
-            if (numA !== numB) return (numA - numB) * sortDir;
-          }
-          return (
-            String(rawA).localeCompare(String(rawB), 'zh-CN', { numeric: true }) * sortDir
-          );
-        })
+      ? [...filtered].sort((a, b) =>
+          compareDisplayValues(
+            sortBy === 'ne_id' ? a.ne_id : a.ext[sortBy],
+            sortBy === 'ne_id' ? b.ne_id : b.ext[sortBy],
+            sortDir
+          )
+        )
       : filtered;
 
     const page = Math.max(1, query.page || 1);
@@ -561,7 +633,8 @@ export class InMemoryDuckDBEngine {
 
     return {
       items: sorted.slice(offset, offset + pageSize),
-      dynamicColumns: Array.from(dynamicKeySet),
+      dynamicColumns,
+      columnValues,
       total: sorted.length,
       page,
       pageSize,

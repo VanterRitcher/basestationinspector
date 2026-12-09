@@ -4,7 +4,7 @@ import {
   Database,
   Layers,
   RadioTower,
-  ShieldCheck,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-vue-next';
@@ -13,6 +13,23 @@ import { useWorkspaceStore } from '@/stores/workspace';
 const workspace = useWorkspaceStore();
 
 const hasActiveSession = computed(() => workspace.hasData || workspace.sessionStatus.workerPid !== null);
+
+// Discreet Developer Mode trigger: 5 consecutive clicks on the brand icon within 2 seconds
+let brandClickCount = 0;
+let brandClickResetTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleBrandSecretClick() {
+  brandClickCount++;
+  if (brandClickResetTimer) clearTimeout(brandClickResetTimer);
+  if (brandClickCount >= 5) {
+    brandClickCount = 0;
+    workspace.openDeveloperTab();
+    return;
+  }
+  brandClickResetTimer = setTimeout(() => {
+    brandClickCount = 0;
+  }, 2000);
+}
 
 async function handleReset() {
   if (!hasActiveSession.value && !workspace.sqlPath && workspace.dataFilePaths.length === 0) {
@@ -28,18 +45,16 @@ async function handleReset() {
   >
     <!-- Brand + Tabs -->
     <div class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-      <div class="flex shrink-0 items-center gap-2 pr-2 border-r border-slate-800">
+      <div class="flex shrink-0 items-center gap-2 pr-2.5 border-r border-slate-800">
         <div
           class="flex h-7 w-7 items-center justify-center rounded-md bg-sky-500/15 border border-sky-500/35 text-sky-400"
+          @click="handleBrandSecretClick"
         >
           <RadioTower class="h-4 w-4" />
         </div>
-        <div class="leading-tight">
-          <div class="text-xs font-semibold tracking-wide text-slate-100">
-            BaseStation-Inspector
-          </div>
-          <div class="text-[10px] text-slate-400">离线静态核查与级联拓扑</div>
-        </div>
+        <span class="text-xs font-semibold tracking-wide text-slate-100">
+          BaseStation-Inspector
+        </span>
       </div>
 
       <!-- Workspace Tabs -->
@@ -58,6 +73,7 @@ async function handleReset() {
         >
           <Database v-if="tab.kind === 'workbench'" class="h-3.5 w-3.5 shrink-0" />
           <Layers v-else-if="tab.kind === 'ne-list'" class="h-3.5 w-3.5 shrink-0" />
+          <Terminal v-else-if="tab.kind === 'developer'" class="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <RadioTower v-else class="h-3.5 w-3.5 shrink-0 text-emerald-400" />
           <span class="max-w-44 truncate">{{ tab.title }}</span>
 
@@ -81,22 +97,8 @@ async function handleReset() {
       </nav>
     </div>
 
-    <!-- Right Status + Reset Action -->
+    <!-- Right Reset Action -->
     <div class="flex shrink-0 items-center gap-2 pl-2 border-l border-slate-800">
-      <div
-        class="hidden lg:flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] text-emerald-300"
-        title="所有计算均在独立工作进程的内存 DuckDB (:memory:) 中运行，严禁业务数据落盘"
-      >
-        <ShieldCheck class="h-3.5 w-3.5" />
-        <span>纯离线 · :memory: 零落盘</span>
-        <span
-          v-if="workspace.sessionStatus.workerPid"
-          class="text-[10px] text-emerald-400/80 tabular-nums"
-        >
-          (PID {{ workspace.sessionStatus.workerPid }})
-        </span>
-      </div>
-
       <button
         type="button"
         class="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer"
@@ -112,7 +114,7 @@ async function handleReset() {
         @click="handleReset"
       >
         <Trash2 class="h-3.5 w-3.5" />
-        <span>清空数据 / 重置</span>
+        <span>清空重置</span>
       </button>
     </div>
   </header>

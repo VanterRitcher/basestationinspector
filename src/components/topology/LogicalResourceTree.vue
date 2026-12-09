@@ -105,8 +105,19 @@ const superCellGroups = computed<SuperCellGroup[]>(() => {
   }
   for (const g of map.values()) {
     g.cells.sort((a, b) => {
-      if (a.super_role === 'PRIMARY' && b.super_role !== 'PRIMARY') return -1;
-      if (b.super_role === 'PRIMARY' && a.super_role !== 'PRIMARY') return 1;
+      const partA =
+        a.ext['cp_part_id'] !== null && a.ext['cp_part_id'] !== undefined
+          ? Number(a.ext['cp_part_id'])
+          : a.super_role === 'PRIMARY'
+            ? 0
+            : 99;
+      const partB =
+        b.ext['cp_part_id'] !== null && b.ext['cp_part_id'] !== undefined
+          ? Number(b.ext['cp_part_id'])
+          : b.super_role === 'PRIMARY'
+            ? 0
+            : 99;
+      if (partA !== partB) return partA - partB;
       return a.cell_id.localeCompare(b.cell_id);
     });
   }
@@ -355,14 +366,24 @@ function isCellHighlighted(cellId: string): boolean {
                     <span
                       v-if="cell.super_role === 'PRIMARY'"
                       class="shrink-0 rounded bg-amber-400 px-1 py-0.2 text-[9px] font-extrabold text-slate-950"
+                      :title="cell.ext['CPList LDN'] ? `CPList: ${cell.ext['CPList LDN']}` : '主载波'"
                     >
-                      [主]
+                      {{
+                        cell.ext['cp_part_id'] !== null && cell.ext['cp_part_id'] !== undefined
+                          ? `[主·${cell.ext['cp_part_id']}]`
+                          : '[主]'
+                      }}
                     </span>
                     <span
                       v-else
                       class="shrink-0 rounded border border-cyan-400/70 bg-cyan-950 px-1 py-0.2 text-[9px] font-bold text-cyan-300"
+                      :title="cell.ext['CPList LDN'] ? `CPList: ${cell.ext['CPList LDN']}` : '辅载波'"
                     >
-                      [辅]
+                      {{
+                        cell.ext['cp_part_id'] !== null && cell.ext['cp_part_id'] !== undefined
+                          ? `[辅·${cell.ext['cp_part_id']}]`
+                          : '[辅]'
+                      }}
                     </span>
                     <span
                       v-if="cell.ext['制式']"

@@ -30,9 +30,9 @@ const outPorts = computed(() =>
 );
 
 function portTopPercent(index: number, total: number): string {
-  if (total <= 1) return '54%';
-  const start = 28;
-  const end = 84;
+  if (total <= 1) return '42%';
+  const start = 22;
+  const end = 62;
   const pct = start + ((end - start) * index) / (total - 1);
   return `${pct.toFixed(1)}%`;
 }
@@ -119,10 +119,10 @@ const cardRingClass = computed(() => {
       <slot name="body" />
     </div>
 
-    <!-- Port Status Strip (emphasized in 'ports' layer) -->
+    <!-- Port Status Strip (safely below side handles so fiber lines never obscure port badges) -->
     <div
       v-if="activeLayer === 'ports' && ports.length > 0"
-      class="border-t border-slate-800/80 px-2 py-1.5 flex flex-wrap gap-1"
+      class="relative z-10 border-t border-slate-800/80 bg-slate-900/95 px-2.5 py-1.5 flex flex-wrap gap-1"
     >
       <button
         v-for="port in ports"

@@ -23,6 +23,7 @@ const pathData = computed(() =>
     targetY: props.targetY,
     targetPosition: props.targetPosition,
     borderRadius: 12,
+    offset: 28,
   })
 );
 

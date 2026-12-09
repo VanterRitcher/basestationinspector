@@ -50,6 +50,7 @@ const INTERNAL_EXT_KEYS = new Set([
   'rat_capacities',
   'carriers_summary',
   'skip_capacity_check',
+  'cp_part_id',
 ]);
 
 function parseExtArray<T>(ext: Record<string, unknown>, key: string): T[] {
@@ -259,7 +260,7 @@ const model = computed<InspectorViewModel>(() => {
           { key: '配置光口数', value: `${rf.ports.length} 个` },
           ...extToRows(rf.ext),
         ],
-        capacitySectionTitle: skipCap ? '2. 开通载波汇总（不进行容量核查）' : undefined,
+        capacitySectionTitle: skipCap ? '2. 开通载波汇总' : undefined,
         rfCarriers: skipCap ? rfCarriers : undefined,
         capacities:
           !skipCap && rf.unit_type.toUpperCase() !== 'PB'
@@ -416,7 +417,6 @@ const model = computed<InspectorViewModel>(() => {
         >
           {{ model.badge }}
         </span>
-        <span class="text-[10px] text-slate-500">纯离线静态属性</span>
       </div>
       <h3 class="mt-1.5 truncate text-sm font-semibold text-slate-100" :title="model.title">
         {{ model.title }}
@@ -586,7 +586,7 @@ const model = computed<InspectorViewModel>(() => {
         </div>
 
         <div v-if="model.traces.length === 0" class="text-[11px] text-slate-500">
-          请点选具体硬件节点、光路或小区查看原始导入文件行号溯源
+          点选具体节点、光路或小区查看原表溯源
         </div>
         <div v-else class="space-y-1.5">
           <div

@@ -125,16 +125,25 @@ export interface BuildSummary {
   warnings: string[];
 }
 
+export interface ColumnFilterSpec {
+  keyword?: string;
+  values?: string[];
+}
+
 export interface PagedTableQuery {
   tableName: string;
   page: number; // 1-based
   pageSize: number;
   search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+  filters?: Record<string, ColumnFilterSpec>;
 }
 
 export interface PagedTableResult {
   columns: string[];
   rows: Record<string, unknown>[];
+  columnValues?: Record<string, string[]>;
   total: number;
   page: number;
   pageSize: number;
@@ -175,11 +184,13 @@ export interface NeListQuery {
   search?: string;
   sortBy?: string;
   sortDir?: 'asc' | 'desc';
+  filters?: Record<string, ColumnFilterSpec>;
 }
 
 export interface NeListResult {
   items: UiNeListRow[];
   dynamicColumns: string[];
+  columnValues?: Record<string, string[]>;
   total: number;
   page: number;
   pageSize: number;

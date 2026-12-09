@@ -118,6 +118,19 @@ async function main() {
     ]
   );
 
+  addSheetWithRows(
+    wb1,
+    'CPList',
+    ['网元名称', '网元类型', '子网', '网元ID', 'LDN', '载波描述对象标识', '小区部分标识'],
+    [
+      // 小区 101 由 1 和 2 载波组成超级小区：故意设 2 载波为 0(主载波)、1 载波为 1(辅载波) 以验证 CPList 主辅判定
+      ['广州天河体育中心ITBBU枢纽站', 'ITBBU(NR+FDD+NB)', '101', '123456', 'NRRadioInfrastructure=1,NRPhysicalCellDU=101,CPList=1', 'NRRadioInfrastructure=1,NRCarrier=2', '0'],
+      ['广州天河体育中心ITBBU枢纽站', 'ITBBU(NR+FDD+NB)', '101', '123456', 'NRRadioInfrastructure=1,NRPhysicalCellDU=101,CPList=2', 'NRRadioInfrastructure=1,NRCarrier=1', '1'],
+      // 单载波普通小区 102
+      ['广州天河体育中心ITBBU枢纽站', 'ITBBU(NR+FDD+NB)', '101', '123456', 'NRRadioInfrastructure=1,NRPhysicalCellDU=102,CPList=1', 'NRRadioInfrastructure=1,NRCarrier=1', '0'],
+    ]
+  );
+
   // 无关工作表：验证模板自动忽略不需要的工作表
   addSheetWithRows(wb1, '无关备注页_模板应忽略', ['说明'], [['本工作表不属于 itbbu信息核查 模板，应被自动忽略']]);
 
@@ -174,18 +187,9 @@ async function main() {
   await wb2.xlsx.writeFile(path.join(outDir, '任意命名_无线载波导出_02.xlsx'));
 
   // ==========================================================================
-  // Workbook 3: 设备能力与类型映射字典表 (bp_cap / capacity / equip_type)
+  // Workbook 3: 设备能力与类型映射字典表 (capacity / equip_type，已移除 bp_cap)
   // ==========================================================================
   const wb3 = new ExcelJS.Workbook();
-  addSheetWithRows(wb3, 'bp_cap', ['设备名称', '支持能力'], [
-    ['VBPc5', '400'],
-    ['VBPe01', '800'],
-    ['R9254 S8500(A6A)', '200'],
-    ['A9631A S26', '200'],
-    ['R8862A S1800', '60'],
-    ['pRRU_R8139', '100'],
-  ]);
-
   addSheetWithRows(wb3, 'capacity', ['设备功能模式', '支持能力'], [
     ['NR_800M_MODE', 'NR_8_100'],
     ['MULTI_400M_MODE', 'NR_4_100;FDL_4_20;NB_3_0.18'],

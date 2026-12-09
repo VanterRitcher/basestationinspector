@@ -1,16 +1,30 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onBeforeUnmount, onMounted } from 'vue';
 import { AlertCircle, CheckCircle2, Loader2, X } from 'lucide-vue-next';
 import { useWorkspaceStore } from '@/stores/workspace';
 import WorkspaceTabBar from '@/components/layout/WorkspaceTabBar.vue';
 import WorkbenchView from '@/components/workbench/WorkbenchView.vue';
 import NeListView from '@/components/ne/NeListView.vue';
 import NeDetailView from '@/components/topology/NeDetailView.vue';
+import DeveloperView from '@/components/dev/DeveloperView.vue';
 
 const workspace = useWorkspaceStore();
 
+// Discreet Developer Mode shortcut: Ctrl + Shift + Alt + D
+function handleGlobalKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey && e.shiftKey && e.altKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    workspace.openDeveloperTab();
+  }
+}
+
 onMounted(() => {
   workspace.refreshSessionStatus();
+  window.addEventListener('keydown', handleGlobalKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleGlobalKeydown);
 });
 </script>
 
@@ -54,6 +68,13 @@ onMounted(() => {
           class="h-full w-full"
         >
           <NeDetailView :ne-id="tab.neId" />
+        </div>
+        <div
+          v-else-if="tab.kind === 'developer'"
+          v-show="workspace.activeTabId === tab.id"
+          class="h-full w-full"
+        >
+          <DeveloperView />
         </div>
       </template>
 

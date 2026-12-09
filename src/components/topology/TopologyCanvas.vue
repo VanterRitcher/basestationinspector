@@ -143,8 +143,8 @@ const baseLayout = computed(() => {
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: 'LR',
-    nodesep: 42,
-    ranksep: 115,
+    nodesep: 46,
+    ranksep: 160,
     marginx: 40,
     marginy: 60,
   });
@@ -461,7 +461,7 @@ const graphElements = computed(() => {
       sourceHandle,
       target: fiber.target_node,
       targetHandle,
-      zIndex: isHighlighted ? 20 : 5,
+      zIndex: isHighlighted ? 6 : 2,
       data: {
         fiber,
         activeLayer,

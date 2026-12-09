@@ -87,7 +87,9 @@ export async function exportDatasetsToExcel(
       views: [{ state: 'frozen', ySplit: 1 }],
     });
 
-    const { columns, rows } = await engine.queryAllDatasetRows(meta.tableName);
+    const rawRes = await engine.queryAllDatasetRows(meta.tableName);
+    const columns = rawRes.columns.filter((c) => c !== '_ne_id');
+    const rows = rawRes.rows;
     totalRows += rows.length;
 
     const headerRow = sheet.addRow(columns);
