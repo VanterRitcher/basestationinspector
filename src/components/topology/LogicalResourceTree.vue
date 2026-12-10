@@ -303,7 +303,7 @@ function isCellHighlighted(cellId: string): boolean {
         <!-- SuperCell 2-Level Trees -->
         <div v-if="superCellGroups.length > 0" class="space-y-2">
           <div class="px-1 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90">
-            多载波超级小区 ({{ superCellGroups.length }})
+            超级小区 ({{ superCellGroups.length }})
           </div>
 
           <div
@@ -339,7 +339,7 @@ function isCellHighlighted(cellId: string): boolean {
                 </span>
               </div>
               <span class="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300 tabular-nums">
-                {{ group.cells.length }} 载波
+                {{ group.cells.length }} {{ group.superCellId.startsWith('FDL_') ? '成员' : '载波' }}
               </span>
             </div>
 
@@ -366,7 +366,13 @@ function isCellHighlighted(cellId: string): boolean {
                     <span
                       v-if="cell.super_role === 'PRIMARY'"
                       class="shrink-0 rounded bg-amber-400 px-1 py-0.2 text-[9px] font-extrabold text-slate-950"
-                      :title="cell.ext['CPList LDN'] ? `CPList: ${cell.ext['CPList LDN']}` : '主载波'"
+                      :title="
+                        cell.ext['CPList LDN'] && cell.ext['CPList LDN'] !== '—'
+                          ? `CPList: ${cell.ext['CPList LDN']}`
+                          : cell.super_cell_id?.startsWith('FDL_')
+                            ? `主小区 (cpId=${cell.ext['cp_part_id'] ?? 0})`
+                            : '主载波'
+                      "
                     >
                       {{
                         cell.ext['cp_part_id'] !== null && cell.ext['cp_part_id'] !== undefined
@@ -377,7 +383,13 @@ function isCellHighlighted(cellId: string): boolean {
                     <span
                       v-else
                       class="shrink-0 rounded border border-cyan-400/70 bg-cyan-950 px-1 py-0.2 text-[9px] font-bold text-cyan-300"
-                      :title="cell.ext['CPList LDN'] ? `CPList: ${cell.ext['CPList LDN']}` : '辅载波'"
+                      :title="
+                        cell.ext['CPList LDN'] && cell.ext['CPList LDN'] !== '—'
+                          ? `CPList: ${cell.ext['CPList LDN']}`
+                          : cell.super_cell_id?.startsWith('FDL_')
+                            ? `辅小区 (cpId=${cell.ext['cp_part_id'] ?? ''})`
+                            : '辅载波'
+                      "
                     >
                       {{
                         cell.ext['cp_part_id'] !== null && cell.ext['cp_part_id'] !== undefined

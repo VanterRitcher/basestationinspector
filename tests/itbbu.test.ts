@@ -203,10 +203,21 @@ async function main() {
   assert.equal(fdlCells.length, 3);
   assert.deepEqual(
     fdlCells.map((c) => c.ext['小区ID']).sort(),
-    ['301', '302', '303'],
+    ['301', '301', '303'],
     'FDD-LTE cells must read cell ID from cid'
   );
-  assert.ok(fdlCells.every((c) => c.super_cell_id === null), 'FDD-LTE does not group as NR supercell');
+  // Verify FDD-LTE SuperCell detection via same cid + cpId (0 = PRIMARY, >0 = SECONDARY)
+  const fdlScPrimary = fdlCells.find((c) => c.ext['小区ID'] === '301' && c.ext['cp_part_id'] === 0);
+  const fdlScSecondary = fdlCells.find((c) => c.ext['小区ID'] === '301' && c.ext['cp_part_id'] === 1);
+  const fdlRegular = fdlCells.find((c) => c.ext['小区ID'] === '303');
+  assert.ok(fdlScPrimary && fdlScSecondary, 'cid=301 should contain cpId=0 and cpId=1 members');
+  assert.equal(fdlScPrimary.super_cell_id, 'FDL_SC_301');
+  assert.equal(fdlScPrimary.super_role, 'PRIMARY', 'fdd_lte_cp cpId=0 must designate PRIMARY supercell member');
+  assert.equal(fdlScSecondary.super_cell_id, 'FDL_SC_301');
+  assert.equal(fdlScSecondary.super_role, 'SECONDARY', 'fdd_lte_cp cpId>0 must designate SECONDARY supercell member');
+  assert.equal(fdlScPrimary.super_cell_name, fdlScSecondary.super_cell_name, 'SuperCell members must share unified super_cell_name');
+  assert.equal(fdlRegular?.super_cell_id, null, 'Single-row FDD-LTE cid=303 (even with cpId=0) must NOT become a supercell');
+  assert.equal(fdlRegular?.super_role, 'NONE');
   const nbCell = topo.cells.find((c) => c.ext['制式'] === 'NB');
   assert.equal(nbCell?.ext['小区ID'], '401', 'NB cell must read cell ID from cid');
   assert.equal(nbCell?.ext['载波ID'], '—', 'NB cell has no NR carrier ID');

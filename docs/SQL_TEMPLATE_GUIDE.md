@@ -66,7 +66,7 @@ SELECT ...;
 | `raw_bp_pool_function` | `BpPoolFunction` | 必需 | 基带资源/基带池：`对象标识`、`目的设备`（单板或 `;` 分隔的多板 `Equipment=1,ReplaceableUnit=...`） |
 | `raw_sector_function` | `SectorFunction` | 可选 | 扇区信息：`LDN`、`对象标识` |
 | `raw_nr_cell` | `nrCell` | 可选 | NR 载波表：`NRPhysicalCellDUId`、`NRCarrierId`、`rru_key`、`bp_key`、`bw`、`cellPlmn` 等 |
-| `raw_fdd_lte_cp` | `fdd_lte_cp` | 可选 | FDD-LTE 小区表：使用 `cid` 作为小区 ID，`NRPhysicalCellDUId`/`NRCarrierId` 为空 |
+| `raw_fdd_lte_cp` | `fdd_lte_cp` | 可选 | FDD-LTE 小区表：使用 `cid` 作为小区 ID，`NRPhysicalCellDUId`/`NRCarrierId` 为空；支持 `cpId`（从 `0` 开始，`0`=超级小区主小区，`>0`=辅小区），同网元下相同 `cid` 存在多条记录（或 `cpId > 0`）即判定为 FDD-LTE 超级小区 |
 | `raw_nb_cp` | `nb_cp` | 可选 | NB-IoT 小区表：使用 `cid` 作为小区 ID，支持 `0.18` 等小数带宽 |
 | `raw_cp_list` | `CPList` | 可选 | NR 超级小区主辅载波关系：`LDN` 含 `NRPhysicalCellDU=`、`载波描述对象标识` 含 `NRCarrier=`、`小区部分标识`（`0`=主，`>0`=辅） |
 | `raw_capacity` | `capacity` | 可选 | `设备功能模式 -> 支持能力`，格式 `制式_支持载波数_单载波带宽`（多制式用 `;` 分隔，如 `NR_10_100;FDL_4_20;NB_3_0.18`） |
@@ -90,7 +90,7 @@ SELECT ...;
 5. **`stg_rf_phy_path` & `stg_rf_root_board`**：使用 **`WITH RECURSIVE`** 从基带板出发沿 `stg_ri_cable` 递归向下遍历（带 `path_guard` 防环），自动算出每条光纤的级联跳数 `hop_no` 与每个射频终端最终归属的物理光口板 `phy_board_id`。
 6. **`stg_all_carriers` & `stg_carrier_rf_bridge`**：
    - 使用**显式列投影** `UNION ALL` 合并三张载波表（避免列序差异）；
-   - `fdd_lte_cp` / `nb_cp` 优先取 `cid`，`nrCell` 优先取 `NRPhysicalCellDUId` 并左关联 `stg_cp_list` 确定超级小区主辅角色；
+   - `fdd_lte_cp` / `nb_cp` 优先取 `cid`，`nrCell` 优先取 `NRPhysicalCellDUId` 并左关联 `stg_cp_list` 确定 NR 超级小区主辅角色；`fdd_lte_cp` 直接按同网元相同 `cid` 归组超级小区，并以 `cpId = 0` 为主小区（`PRIMARY`）、`cpId > 0` 为辅小区（`SECONDARY`）；
    - `UNNEST(string_split(rru_key, ';'))` 拆分多 RRU/pRRU 形成载波与射频的 M:N 桥接表。
 
 ### 阶段 3：静态容量核算层（仅核查 BBU 基带资源，射频不核查容量）
