@@ -108,7 +108,7 @@ SELECT ...;
   - `chk_missing_ref` (`ERROR`)：载波引用的 `bp_key` 或 `rru_key` 不存在
   - `chk_missing_capacity` (`WARN`)：BBU 单板功能模式未在 `capacity` 表配置
 - 4 个 `@view`：
-  - `view_capacity_check`（**`容量核查`**）：输出 `_ne_id`（隐藏跳转列）+ 7 个业务列（`网元id`、`基带板型号`、`支持能力`、`个数`、`总容量`、`已开通`、`剩余容量`）
+  - `view_capacity_check`（**`容量核查`**）：输出 `_ne_id`（隐藏跳转列）+ 7 个业务列（`网元id`、`基带板型号`、`支持能力`、`个数`、`总容量`、`已开通`、`剩余容量`）；独立单板按 `(网元, 型号, 功能模式)` 合并，多板基带池按连通算力池整体合并为一行累加总容量并去重扣减已开通载波，避免异构多板池拆行后每板被重复扣减整池载波
   - `stat_itbbu_ne_summary`、`stat_itbbu_bp_pool`、`stat_itbbu_carrier_detail`
 
 > **报表交互约定（写新 `@check` / `@view` 时可直接利用）**：

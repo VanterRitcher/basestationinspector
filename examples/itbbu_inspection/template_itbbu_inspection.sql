@@ -1181,120 +1181,271 @@ WHERE NOT has_cap_entry;
 
 -- @view id=view_capacity_check title="容量核查"
 -- @export sheet="容量核查"
-WITH board_groups AS (
+WITH RECURSIVE valid_multi_pools AS (
+  -- 仅将包含 2 块及以上有效基带板的 BpPoolFunction 视为多板基带池
+  SELECT bm.ne_id, bm.bp_key
+  FROM stg_bp_board_map bm
+  INNER JOIN stg_board_cap b
+    ON b.ne_id = bm.ne_id AND b.board_id = bm.board_id
+  GROUP BY bm.ne_id, bm.bp_key
+  HAVING COUNT(DISTINCT bm.board_id) >= 2
+),
+multi_pool_edges AS (
+  -- 同一个多板基带池内任意两块基带板建立算力共享连通边
+  SELECT DISTINCT
+    bm1.ne_id,
+    bm1.board_id AS src_board,
+    bm2.board_id AS dst_board
+  FROM valid_multi_pools vp
+  INNER JOIN stg_bp_board_map bm1
+    ON bm1.ne_id = vp.ne_id AND bm1.bp_key = vp.bp_key
+  INNER JOIN stg_bp_board_map bm2
+    ON bm2.ne_id = vp.ne_id AND bm2.bp_key = vp.bp_key
+  INNER JOIN stg_board_cap b1
+    ON b1.ne_id = bm1.ne_id AND b1.board_id = bm1.board_id
+  INNER JOIN stg_board_cap b2
+    ON b2.ne_id = bm2.ne_id AND b2.board_id = bm2.board_id
+),
+pool_reach AS (
+  SELECT ne_id, src_board AS start_board, dst_board AS cur_board
+  FROM multi_pool_edges
+  UNION
+  SELECT r.ne_id, r.start_board, e.dst_board
+  FROM pool_reach r
+  INNER JOIN multi_pool_edges e
+    ON e.ne_id = r.ne_id AND e.src_board = r.cur_board
+),
+board_pool_comp AS (
+  -- 参与多板基带池的基带板按连通分量合并为同一算力组（异构多板池不再拆散重复扣减）
+  SELECT
+    ne_id,
+    start_board AS board_id,
+    'POOL:' || MIN(cur_board) AS comp_id
+  FROM pool_reach
+  GROUP BY ne_id, start_board
+),
+board_with_group AS (
+  -- 独立单板按 (网元, 型号, 功能模式) 合并；多板基带池按连通算力池整体聚合
   SELECT
     b.ne_id,
     n.meid,
+    b.board_id,
     b.board_model,
     b.func_mode,
-    COUNT(*) AS board_cnt,
-    list(b.board_id ORDER BY b.board_id) AS group_board_ids
+    b.has_cap_entry,
+    (pc.comp_id IS NOT NULL) AS is_pool_group,
+    COALESCE(pc.comp_id, 'SINGLE:' || b.board_model || '|' || b.func_mode) AS group_key
   FROM stg_board_cap b
   LEFT JOIN stg_ne n ON n.ne_id = b.ne_id
-  GROUP BY b.ne_id, n.meid, b.board_model, b.func_mode
+  LEFT JOIN board_pool_comp pc
+    ON pc.ne_id = b.ne_id AND pc.board_id = b.board_id
 ),
-group_cap_rat AS (
+group_pool_bp_names AS (
   SELECT
     g.ne_id,
-    g.board_model,
-    g.func_mode,
-    g.board_cnt,
-    cr.tech_group,
-    cr.max_carriers AS single_carriers,
-    cr.max_per_bw_m AS single_bw_m,
-    cr.max_carriers * g.board_cnt AS total_carriers,
-    ROUND(cr.max_total_bw_m * g.board_cnt, 4) AS total_bw_m
-  FROM board_groups g
-  INNER JOIN stg_capacity_rat cr
-    ON cr.func_mode = g.func_mode AND g.func_mode <> ''
+    g.group_key,
+    string_agg(DISTINCT vp.bp_key, ',' ORDER BY vp.bp_key) AS pool_bp_names
+  FROM board_with_group g
+  INNER JOIN stg_bp_board_map bm
+    ON bm.ne_id = g.ne_id AND bm.board_id = g.board_id
+  INNER JOIN valid_multi_pools vp
+    ON vp.ne_id = bm.ne_id AND vp.bp_key = bm.bp_key
+  WHERE g.is_pool_group
+  GROUP BY g.ne_id, g.group_key
 ),
-group_cap_text AS (
+group_model_parts AS (
   SELECT
     ne_id,
+    group_key,
     board_model,
+    COUNT(*) AS model_cnt
+  FROM board_with_group
+  GROUP BY ne_id, group_key, board_model
+),
+group_model_label AS (
+  SELECT
+    ne_id,
+    group_key,
+    COUNT(*) AS distinct_model_cnt,
+    string_agg(
+      CASE
+        WHEN model_cnt > 1 THEN board_model || '×' || CAST(model_cnt AS VARCHAR)
+        ELSE board_model
+      END,
+      ' + ' ORDER BY board_model
+    ) AS multi_model_text,
+    MIN(board_model) AS single_model_text
+  FROM group_model_parts
+  GROUP BY ne_id, group_key
+),
+board_groups AS (
+  SELECT
+    g.ne_id,
+    MAX(g.meid) AS meid,
+    g.group_key,
+    BOOL_OR(g.is_pool_group) AS is_pool_group,
+    BOOL_OR(g.has_cap_entry) AS any_has_cap_entry,
+    COUNT(*) AS board_cnt,
+    COUNT(DISTINCT g.func_mode) AS distinct_mode_cnt,
+    MIN(g.func_mode) AS single_func_mode,
+    list(g.board_id ORDER BY g.board_id) AS group_board_ids,
+    CASE
+      WHEN BOOL_OR(g.is_pool_group) THEN
+        (CASE WHEN MAX(ml.distinct_model_cnt) = 1 THEN MAX(ml.single_model_text) ELSE MAX(ml.multi_model_text) END)
+        || COALESCE(' (基带池 ' || NULLIF(MAX(pn.pool_bp_names), '') || ')', ' (多板基带池)')
+      ELSE MAX(ml.single_model_text)
+    END AS display_model
+  FROM board_with_group g
+  LEFT JOIN group_model_label ml ON ml.ne_id = g.ne_id AND ml.group_key = g.group_key
+  LEFT JOIN group_pool_bp_names pn ON pn.ne_id = g.ne_id AND pn.group_key = g.group_key
+  GROUP BY g.ne_id, g.group_key
+),
+mode_cap_text AS (
+  SELECT
     func_mode,
     string_agg(
       CASE
-        WHEN single_carriers > 0
-          THEN tech_group || ' ' || fmt_bw(single_bw_m) || ' ' || CAST(single_carriers AS VARCHAR)
-        ELSE tech_group || ' ' || fmt_bw(single_bw_m)
+        WHEN max_carriers > 0
+          THEN tech_group || ' ' || fmt_bw(max_per_bw_m) || ' ' || CAST(max_carriers AS VARCHAR)
+        ELSE tech_group || ' ' || fmt_bw(max_total_bw_m)
       END,
       '; ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
-    ) AS single_cap_text,
+    ) AS cap_text
+  FROM stg_capacity_rat
+  GROUP BY func_mode
+),
+group_member_cap_parts AS (
+  SELECT
+    g.ne_id,
+    g.group_key,
+    g.board_model,
+    g.func_mode,
+    COUNT(*) AS cnt,
+    COALESCE(mc.cap_text, '未配置能力') AS cap_text
+  FROM board_with_group g
+  LEFT JOIN mode_cap_text mc ON mc.func_mode = g.func_mode AND g.func_mode <> ''
+  GROUP BY g.ne_id, g.group_key, g.board_model, g.func_mode, mc.cap_text
+),
+group_member_cap_agg AS (
+  SELECT
+    ne_id,
+    group_key,
+    string_agg(
+      board_model || CASE WHEN cnt > 1 THEN '×' || CAST(cnt AS VARCHAR) ELSE '' END || '[' || cap_text || ']',
+      ' + ' ORDER BY board_model, func_mode
+    ) AS multi_cap_text
+  FROM group_member_cap_parts
+  GROUP BY ne_id, group_key
+),
+group_single_cap_text AS (
+  SELECT
+    bg.ne_id,
+    bg.group_key,
+    CASE
+      WHEN NOT bg.is_pool_group OR bg.distinct_mode_cnt = 1 THEN mc.cap_text
+      ELSE mca.multi_cap_text
+    END AS single_cap_text
+  FROM board_groups bg
+  LEFT JOIN mode_cap_text mc
+    ON mc.func_mode = bg.single_func_mode AND bg.single_func_mode <> ''
+  LEFT JOIN group_member_cap_agg mca
+    ON mca.ne_id = bg.ne_id AND mca.group_key = bg.group_key
+),
+group_cap_rat AS (
+  -- 组内所有基带板按制式逐板累加，多板异构基带池总容量等于池内各板能力之和
+  SELECT
+    g.ne_id,
+    g.group_key,
+    cr.tech_group,
+    SUM(cr.max_carriers) AS total_carriers,
+    MIN(cr.max_per_bw_m) AS min_per_bw_m,
+    MAX(cr.max_per_bw_m) AS max_per_bw_m,
+    ROUND(SUM(cr.max_total_bw_m), 4) AS total_bw_m
+  FROM board_with_group g
+  INNER JOIN stg_capacity_rat cr
+    ON cr.func_mode = g.func_mode AND g.func_mode <> ''
+  GROUP BY g.ne_id, g.group_key, cr.tech_group
+),
+group_total_cap_text AS (
+  SELECT
+    ne_id,
+    group_key,
     string_agg(
       CASE
+        WHEN total_carriers > 0 AND ABS(max_per_bw_m - min_per_bw_m) < 0.001
+          THEN tech_group || ' ' || fmt_bw(max_per_bw_m) || ' ' || CAST(total_carriers AS VARCHAR)
         WHEN total_carriers > 0
-          THEN tech_group || ' ' || fmt_bw(single_bw_m) || ' ' || CAST(total_carriers AS VARCHAR)
+          THEN tech_group || ' ' || fmt_bw(total_bw_m) || ' (' || CAST(total_carriers AS VARCHAR) || '载)'
         ELSE tech_group || ' ' || fmt_bw(total_bw_m)
       END,
       '; ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
     ) AS total_cap_text
   FROM group_cap_rat
-  GROUP BY ne_id, board_model, func_mode
+  GROUP BY ne_id, group_key
 ),
 group_used_carriers_dedup AS (
-  -- 按 (ne_id, board_model, func_mode, cell_uid) 去重，避免同组多板池重复计数同一载波
+  -- 按 (ne_id, group_key, cell_uid) 去重，多板基带池载波仅计入该池一行一次
   SELECT DISTINCT
-    g.ne_id,
-    g.board_model,
-    g.func_mode,
+    bg.ne_id,
+    bg.group_key,
     c.cell_uid,
     c.tech,
     c.tech_group,
     ROUND(c.bw_m, 4) AS bw_m
-  FROM board_groups g
+  FROM board_groups bg
   INNER JOIN stg_bp_board_map bm
-    ON bm.ne_id = g.ne_id AND list_contains(g.group_board_ids, bm.board_id)
+    ON bm.ne_id = bg.ne_id AND list_contains(bg.group_board_ids, bm.board_id)
   INNER JOIN stg_all_carriers c
     ON c.ne_id = bm.ne_id AND c.bp_key = bm.bp_key
 ),
 group_used_text AS (
   SELECT
     ne_id,
-    board_model,
-    func_mode,
+    group_key,
     string_agg(
       tech || ' ' || fmt_bw(bw_m) || ' ' || CAST(cnt AS VARCHAR),
       '; ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech, bw_m DESC
     ) AS used_text
   FROM (
     SELECT
-      ne_id, board_model, func_mode, tech, tech_group, bw_m,
+      ne_id, group_key, tech, tech_group, bw_m,
       COUNT(*) AS cnt
     FROM group_used_carriers_dedup
-    GROUP BY ne_id, board_model, func_mode, tech, tech_group, bw_m
+    GROUP BY ne_id, group_key, tech, tech_group, bw_m
   ) sub
-  GROUP BY ne_id, board_model, func_mode
+  GROUP BY ne_id, group_key
 ),
 group_used_by_rat AS (
   SELECT
     ne_id,
-    board_model,
-    func_mode,
+    group_key,
     tech_group,
     COUNT(*) AS used_carriers,
     ROUND(SUM(bw_m), 4) AS used_bw_m
   FROM group_used_carriers_dedup
-  GROUP BY ne_id, board_model, func_mode, tech_group
+  GROUP BY ne_id, group_key, tech_group
 ),
 group_rem_keys AS (
-  SELECT ne_id, board_model, func_mode, tech_group FROM group_cap_rat
+  SELECT ne_id, group_key, tech_group FROM group_cap_rat
   UNION
-  SELECT ne_id, board_model, func_mode, tech_group FROM group_used_by_rat
+  SELECT ne_id, group_key, tech_group FROM group_used_by_rat
 ),
 group_rem_text AS (
   SELECT
     k.ne_id,
-    k.board_model,
-    k.func_mode,
+    k.group_key,
     string_agg(
       CASE
         WHEN cap.tech_group IS NULL THEN
           k.tech_group || ' 超配 -' || CAST(COALESCE(u.used_carriers, 0) AS VARCHAR) || '载/-' || fmt_bw(COALESCE(u.used_bw_m, 0))
         WHEN cap.total_carriers > 0 AND (cap.total_carriers - COALESCE(u.used_carriers, 0) < 0 OR cap.total_bw_m - COALESCE(u.used_bw_m, 0) < -0.001) THEN
           k.tech_group || ' 超配 ' || CAST(cap.total_carriers - COALESCE(u.used_carriers, 0) AS VARCHAR) || '载/' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4))
+        WHEN cap.total_carriers = 0 AND cap.total_bw_m - COALESCE(u.used_bw_m, 0) < -0.001 THEN
+          k.tech_group || ' 超配 ' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4))
+        WHEN cap.total_carriers > 0 AND ABS(cap.max_per_bw_m - cap.min_per_bw_m) < 0.001 THEN
+          k.tech_group || ' ' || fmt_bw(cap.max_per_bw_m) || ' 剩' || CAST(cap.total_carriers - COALESCE(u.used_carriers, 0) AS VARCHAR) || ' (' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4)) || ')'
         WHEN cap.total_carriers > 0 THEN
-          k.tech_group || ' ' || fmt_bw(cap.single_bw_m) || ' 剩' || CAST(cap.total_carriers - COALESCE(u.used_carriers, 0) AS VARCHAR) || ' (' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4)) || ')'
+          k.tech_group || ' 剩' || CAST(cap.total_carriers - COALESCE(u.used_carriers, 0) AS VARCHAR) || '载 (' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4)) || ')'
         ELSE
           k.tech_group || ' 剩' || fmt_bw(ROUND(cap.total_bw_m - COALESCE(u.used_bw_m, 0), 4))
       END,
@@ -1302,28 +1453,33 @@ group_rem_text AS (
     ) AS rem_text
   FROM group_rem_keys k
   LEFT JOIN group_cap_rat cap
-    ON cap.ne_id = k.ne_id AND cap.board_model = k.board_model AND cap.func_mode = k.func_mode AND cap.tech_group = k.tech_group
+    ON cap.ne_id = k.ne_id AND cap.group_key = k.group_key AND cap.tech_group = k.tech_group
   LEFT JOIN group_used_by_rat u
-    ON u.ne_id = k.ne_id AND u.board_model = k.board_model AND u.func_mode = k.func_mode AND u.tech_group = k.tech_group
-  GROUP BY k.ne_id, k.board_model, k.func_mode
+    ON u.ne_id = k.ne_id AND u.group_key = k.group_key AND u.tech_group = k.tech_group
+  GROUP BY k.ne_id, k.group_key
 )
 SELECT
-  g.ne_id AS _ne_id,
-  COALESCE(NULLIF(g.meid, ''), g.ne_id) AS "网元id",
-  g.board_model AS "基带板型号",
-  COALESCE(ct.single_cap_text, '未配置能力') AS "支持能力",
-  g.board_cnt AS "个数",
-  COALESCE(ct.total_cap_text, '未配置能力') AS "总容量",
+  bg.ne_id AS _ne_id,
+  COALESCE(NULLIF(bg.meid, ''), bg.ne_id) AS "网元id",
+  bg.display_model AS "基带板型号",
+  COALESCE(sct.single_cap_text, '未配置能力') AS "支持能力",
+  bg.board_cnt AS "个数",
+  COALESCE(tct.total_cap_text, '未配置能力') AS "总容量",
   COALESCE(ut.used_text, '未开通') AS "已开通",
-  COALESCE(rt.rem_text, '未配置能力') AS "剩余容量"
-FROM board_groups g
-LEFT JOIN group_cap_text ct
-  ON ct.ne_id = g.ne_id AND ct.board_model = g.board_model AND ct.func_mode = g.func_mode
+  CASE
+    WHEN NOT bg.any_has_cap_entry THEN '未配置能力'
+    ELSE COALESCE(rt.rem_text, '未配置能力')
+  END AS "剩余容量"
+FROM board_groups bg
+LEFT JOIN group_single_cap_text sct
+  ON sct.ne_id = bg.ne_id AND sct.group_key = bg.group_key
+LEFT JOIN group_total_cap_text tct
+  ON tct.ne_id = bg.ne_id AND tct.group_key = bg.group_key
 LEFT JOIN group_used_text ut
-  ON ut.ne_id = g.ne_id AND ut.board_model = g.board_model AND ut.func_mode = g.func_mode
+  ON ut.ne_id = bg.ne_id AND ut.group_key = bg.group_key
 LEFT JOIN group_rem_text rt
-  ON rt.ne_id = g.ne_id AND rt.board_model = g.board_model AND rt.func_mode = g.func_mode
-ORDER BY g.ne_id, g.board_model, g.func_mode;
+  ON rt.ne_id = bg.ne_id AND rt.group_key = bg.group_key
+ORDER BY bg.ne_id, bg.is_pool_group DESC, bg.display_model;
 
 -- @view id=stat_itbbu_ne_summary title="IT-BBU 网元多制式配置汇总"
 -- @export sheet="网元配置汇总"

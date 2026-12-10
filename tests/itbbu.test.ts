@@ -76,6 +76,33 @@ async function main() {
   );
   assert.ok(capRows.rows.every((r) => Boolean(r._ne_id)), 'Every 容量核查 row must carry internal _ne_id for jump');
 
+  // Verify Solution A: multi-board heterogeneous pool (BF-3: VBPc5 + VBPe01) is aggregated as ONE pool row
+  // instead of splitting by single board and subtracting whole-pool carriers from each board!
+  assert.equal(
+    capRows.total,
+    3,
+    'Expected 3 容量核查 rows: NE101 BF-3 pool (2 boards), NE101 VBP_1_7 standalone (1 board), NE102 VBP_1_3 standalone (1 board)'
+  );
+  const bf3Row = capRows.rows.find(
+    (r) => r._ne_id === '101-123456' && String(r['基带板型号']).includes('BF-3')
+  );
+  assert.ok(bf3Row, 'Must have aggregated multi-board pool row for BF-3');
+  assert.equal(bf3Row['基带板型号'], 'VBPc5 + VBPe01 (基带池 BF-3)');
+  assert.equal(bf3Row['支持能力'], 'VBPc5[NR 100M 4; FDL 20M 4; NB 0.18M 3] + VBPe01[NR 100M 8]');
+  assert.equal(Number(bf3Row['个数']), 2);
+  assert.equal(bf3Row['总容量'], 'NR 100M 12; FDL 20M 4; NB 0.18M 3');
+  assert.equal(bf3Row['已开通'], 'TNR 100M 3');
+  assert.equal(bf3Row['剩余容量'], 'NR 100M 剩9 (900M); FDL 20M 剩4 (80M); NB 0.18M 剩3 (0.54M)');
+
+  const vbp7CapRow = capRows.rows.find(
+    (r) => r._ne_id === '101-123456' && r['基带板型号'] === 'VBPc5'
+  );
+  assert.ok(vbp7CapRow, 'Standalone VBP_1_7 must stay separate from BF-3 multi-board pool');
+  assert.equal(Number(vbp7CapRow['个数']), 1);
+  assert.equal(vbp7CapRow['总容量'], 'NR 100M 2; FDL 20M 2; NB 0.18M 3');
+  assert.equal(vbp7CapRow['已开通'], 'TNR 100M 1; FDL 20M 3; NB 0.18M 1');
+  assert.equal(vbp7CapRow['剩余容量'], 'NR 100M 剩1 (100M); FDL 超配 -1载/-20M; NB 0.18M 剩2 (0.36M)');
+
   // Verify column filtering on 容量核查
   const capFiltered = await engine.queryDataset({
     tableName: capCheckView.tableName,
@@ -83,7 +110,8 @@ async function main() {
     pageSize: 50,
     filters: { 基带板型号: { values: ['VBPc5'] } },
   });
-  assert.ok(capFiltered.total >= 1 && capFiltered.rows.every((r) => r['基带板型号'] === 'VBPc5'));
+  assert.equal(capFiltered.total, 1);
+  assert.ok(capFiltered.rows.every((r) => r['基带板型号'] === 'VBPc5'));
 
   // Verify Excel export of 容量核查 excludes _ne_id
   const tmpXlsx = path.join(os.tmpdir(), `bsi_cap_check_${Date.now()}.xlsx`);
