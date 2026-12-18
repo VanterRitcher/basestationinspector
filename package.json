@@ -1,6 +1,6 @@
 {
   "name": "basestation-inspector",
-  "version": "1.0.2",
+  "version": "2.0.0",
   "description": "Offline 4G/5G Base Station Static Configuration Inspector & Cascade Topology Visualizer",
   "author": "BaseStation-Inspector",
   "main": "dist/electron/main.cjs",
@@ -16,7 +16,8 @@
     "test:engine": "tsx tests/engine.test.ts",
     "test:itbbu": "tsx tests/itbbu.test.ts",
     "test:mo": "tsx tests/mo-discovery.test.ts",
-    "test:pack": "tsx tests/rule-pack.test.ts"
+    "test:pack": "tsx tests/rule-pack.test.ts",
+    "test:v2": "tsx tests/itbbu-sdr-pack.test.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",

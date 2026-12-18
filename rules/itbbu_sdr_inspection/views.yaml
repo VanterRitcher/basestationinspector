@@ -1,0 +1,28 @@
+views:
+  - id: stat_optical_ports
+    title: 硬件光口占用与空闲统计
+    export_sheet: 硬件光口统计
+    table: stg_optical_port_usage
+    columns:
+      - _ne_id
+      - 制式平台
+      - 网元名称
+      - 对象标识
+      - 设备型号
+      - 设备类型
+      - 槽位
+      - expr: 'COALESCE(CAST(total_optical_ports AS VARCHAR), ''未配置'')'
+        as: 总光口数
+      - expr: 'used_optical_ports'
+        as: 已用光口数
+      - expr: 'COALESCE(CAST(free_optical_ports AS VARCHAR), ''—'')'
+        as: 空闲光口数
+      - expr: "CASE WHEN is_port_overflow THEN '超配异常' WHEN free_optical_ports = 0 THEN '已满' ELSE '正常' END"
+        as: 光口状态
+    order_by: '"制式平台", "_ne_id", "对象标识"'
+
+ne_panels:
+  - id: ne_optical_ports_panel
+    title: 网元光口占用清单
+    panel_type: table
+    source_view: stat_optical_ports

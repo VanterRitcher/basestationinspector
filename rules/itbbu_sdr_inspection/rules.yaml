@@ -1,0 +1,50 @@
+rules:
+  - id: chk_orphan_rf
+    title: 射频单元无上联物理线缆(孤立硬件)
+    severity: ERROR
+    export_sheet: 异常-孤立射频单元
+    type: expr
+    table: stg_rf_units_norm
+    fail_where: 'NOT has_uplink_fiber'
+    select_cols: [platform, unit_type, device_name, label, ldn]
+    message: 未在 RiCable / FiberCable / EthernetInterfaceCable 中找到该射频单元的上联物理连接
+
+  - id: chk_optical_port_overflow
+    title: 硬件已用光口数超出设备光口上限
+    severity: ERROR
+    export_sheet: 异常-光口超配
+    type: expr
+    table: stg_optical_port_usage
+    fail_where: 'is_port_overflow'
+    select_cols: [制式平台, 对象标识, 设备型号, 设备类型, total_optical_ports, used_optical_ports]
+    message: 该设备已连接物理光口数超出 equip_type 字典定义的光口数上限
+
+  - id: chk_cross_board_ref
+    title: 跨板基带槽位引用提示(正常配置)
+    severity: INFO
+    export_sheet: 提示-跨板基带引用
+    type: expr
+    table: stg_carrier_resolved
+    fail_where: 'is_cross_board'
+    select_cols: [platform, tech, phys_cell_id, cell_user_label, bp_key, bp_slot, phy_board_id]
+    message: 物理光口板与逻辑基带资源位于不同槽位，属正常跨板配置
+
+  - id: chk_missing_capacity
+    title: 基带板功能模式未配置支持能力字典
+    severity: WARN
+    export_sheet: 预警-基带能力缺失
+    type: expr
+    table: stg_board_cap
+    fail_where: 'NOT has_cap_entry'
+    select_cols: [platform, board_id, board_model, func_mode]
+    message: 该基带板的功能模式未在 itbbu_capacity / sdr_capacity 字典中配置支持能力
+
+  - id: chk_missing_equip_type
+    title: 硬件型号未在设备类型字典中注册
+    severity: WARN
+    export_sheet: 预警-设备类型缺失
+    type: expr
+    table: cdm_hw
+    fail_where: "mapped_equip_type = ''"
+    select_cols: [platform, hw_id, model_name, ldn]
+    message: 该硬件型号未在 itbbu_equip_type / sdr_equip_type 字典表中配置映射（已使用启发式兜底识别）

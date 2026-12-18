@@ -49,6 +49,21 @@ const isOver = computed(
   () => !skipCapacityCheck.value && (props.data.rf.configured_ratio || 0) > 1
 );
 
+const opticalPortSummary = computed(() => {
+  const total = props.data.rf.ext['total_optical_ports'];
+  const used = props.data.rf.ext['used_optical_ports'];
+  const free = props.data.rf.ext['free_optical_ports'];
+  if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+  const usedNum = typeof used === 'number' && Number.isFinite(used) ? used : 0;
+  const freeNum = typeof free === 'number' && Number.isFinite(free) ? free : Math.max(0, total - usedNum);
+  return {
+    total,
+    used: usedNum,
+    free: freeNum,
+    overflow: usedNum > total,
+  };
+});
+
 const typeBadgeClass = computed(() => {
   switch (props.data.rf.unit_type.toUpperCase()) {
     case 'AAU':
@@ -124,6 +139,25 @@ function carrierTechBadgeClass(tech: string): string {
           :title="`对象标识: ${data.rf.rf_id}`"
         >
           {{ data.rf.rf_id }}
+        </span>
+      </div>
+
+      <!-- Optical Port Free Indicator -->
+      <div
+        v-if="opticalPortSummary"
+        class="mt-1.5 flex items-center justify-between rounded border px-1.5 py-0.5 text-[10px] tabular-nums"
+        :class="
+          opticalPortSummary.overflow
+            ? 'border-rose-500/50 bg-rose-500/10 text-rose-300'
+            : 'border-slate-800 bg-slate-950/60 text-slate-300'
+        "
+      >
+        <span class="text-slate-400">光口</span>
+        <span class="font-mono">
+          已用 {{ opticalPortSummary.used }}/{{ opticalPortSummary.total }} ·
+          <strong :class="opticalPortSummary.overflow ? 'text-rose-300' : 'text-emerald-300'">
+            {{ opticalPortSummary.overflow ? '超配' : `剩 ${opticalPortSummary.free}` }}
+          </strong>
         </span>
       </div>
 

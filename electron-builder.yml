@@ -25,6 +25,10 @@ extraResources:
     to: "examples"
     filter:
       - "**/*"
+  - from: "rules"
+    to: "rules"
+    filter:
+      - "**/*"
 
 win:
   icon: build/icon.ico

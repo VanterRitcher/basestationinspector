@@ -1,0 +1,285 @@
+id: itbbu-sdr-mo-inspection
+name: ITBBU + SDR 原生 MO 综合核查规则包
+version: 2.0.0
+description: 基于网管原生 MO 导出表与 4 张新字典表（itbbu/sdr_equip_type 含光口数 + itbbu/sdr_capacity）的混网硬件拓扑、多板基带池容量核算与静态配置核查规则包
+platforms: [ITBBU, SDR]
+auto_dangling_check: true
+
+sources:
+  # ==========================================================================
+  # 4 张新版静态字典表（原 equip_type / capacity 废止）
+  # ==========================================================================
+  - table: raw_itbbu_equip_type
+    sheet: itbbu_equip_type
+    optional: true
+    fallback_cols: [设备名称, 设备类型, 光口数]
+
+  - table: raw_sdr_equip_type
+    sheet: sdr_equip_type
+    optional: true
+    fallback_cols: [单板产品信息_产品名称, 设备类型, 光口数]
+
+  - table: raw_itbbu_capacity
+    sheet: itbbu_capacity
+    optional: true
+    fallback_cols: [设备功能模式, 支持能力]
+
+  - table: raw_sdr_capacity
+    sheet: sdr_capacity
+    optional: true
+    fallback_cols: [单板功能模式, 支持能力]
+
+  # ==========================================================================
+  # ITBBU 原生 MO 数据表（全部按 (platform=ITBBU, MOC路径) 精确路由）
+  # ==========================================================================
+  - table: raw_itbbu_me
+    moc: /ManagedElement
+    platform: ITBBU
+    sheet: ManagedElement
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型]
+
+  - table: raw_itbbu_ru
+    moc: /ManagedElement/Equipment/ReplaceableUnit
+    platform: ITBBU
+    sheet: ReplaceableUnit
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 设备名称, 设备功能模式, 硬件功能, 槽位编号, 用户定义信息]
+
+  - table: raw_itbbu_ri_cable
+    moc: /ManagedElement/Equipment/RiCable
+    platform: ITBBU
+    sheet: RiCable
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 上级无线接口, 下级无线接口]
+
+  - table: raw_itbbu_bp_pool
+    moc: /ManagedElement/SupportFunction/BpPoolFunction
+    platform: ITBBU
+    sheet: BpPoolFunction
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 目的设备]
+
+  - table: raw_itbbu_rf_link
+    moc: /ManagedElement/Equipment/RfLink
+    platform: ITBBU
+    sheet: RfLink
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 连接的射频口]
+
+  - table: raw_itbbu_aau_grp
+    moc: /ManagedElement/SupportFunction/AauTxRxGroup
+    platform: ITBBU
+    sheet: AauTxRxGroup
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, AAU设备]
+
+  - table: raw_itbbu_rru_grp
+    moc: /ManagedElement/SupportFunction/IrRruTxRxGroup
+    platform: ITBBU
+    sheet: IrRruTxRxGroup
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 'RRU(IR)设备']
+
+  - table: raw_itbbu_prru_grp
+    moc: /ManagedElement/SupportFunction/PrruTxRxGroup
+    platform: ITBBU
+    sheet: PrruTxRxGroup
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, PRRU设备]
+
+  - table: raw_itbbu_sector
+    moc: /ManagedElement/SupportFunction/SectorFunction
+    platform: ITBBU
+    sheet: SectorFunction
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 发射链路, 接收链路, AAU发射接收组, 'RRU(IR)发射接收组', PRRU发射接收组, 频段类型]
+
+  - table: raw_itbbu_nr_sector_carrier
+    moc: /ManagedElement/NRRadioInfrastructure/NRSectorCarrier
+    platform: ITBBU
+    sheet: NRSectorCarrier
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 扇区功能描述对象标识, 基带功能描述对象标识, 射频单元应用模式]
+
+  - table: raw_itbbu_nr_carrier
+    moc: /ManagedElement/NRRadioInfrastructure/NRCarrier
+    platform: ITBBU
+    sheet: NRCarrier
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 载波类型, 扇区载波描述对象标识]
+
+  - table: raw_itbbu_carrier_dl
+    moc: /ManagedElement/NRRadioInfrastructure/NRCarrier/CarrierDL
+    platform: ITBBU
+    sheet: CarrierDL
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 载波的中心频点, 载波带宽, 频段列表]
+
+  - table: raw_itbbu_carrier_ul
+    moc: /ManagedElement/NRRadioInfrastructure/NRCarrier/CarrierUL
+    platform: ITBBU
+    sheet: CarrierUL
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 载波的中心频点, 载波带宽, 频段列表]
+
+  - table: raw_itbbu_cp_list
+    moc: /ManagedElement/NRRadioInfrastructure/NRPhysicalCellDU/CPList
+    platform: ITBBU
+    sheet: CPList
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 小区部分标识, 载波描述对象标识]
+
+  - table: raw_itbbu_nr_cell_du
+    moc: /ManagedElement/GNBDUFunction/NRCellDU
+    platform: ITBBU
+    sheet: NRCellDU
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 用户标识, 物理小区描述对象标识, 小区标识]
+
+  - table: raw_itbbu_enb_cucp
+    moc: /ManagedElement/ENBCUCPFunction
+    platform: ITBBU
+    sheet: ENBCUCPFunction
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, eNodeB标识, 用户标识]
+
+  - table: raw_itbbu_ecell_fdl
+    moc: /ManagedElement/ENBDUFunction/DULTE/CPResource/ECellEquipFuncFDDLTE
+    platform: ITBBU
+    sheet: ECellEquipFuncFDDLTE
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 射频单元应用模式, 关联的基带设备, 使用的RRU]
+
+  - table: raw_itbbu_du_fdl
+    moc: /ManagedElement/ENBDUFunction/DULTE/DUEUtranCellFDDLTE
+    platform: ITBBU
+    sheet: DUEUtranCellFDDLTE
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 小区标识, 基带资源配置]
+
+  - table: raw_itbbu_cu_fdl
+    moc: /ManagedElement/ENBCUCPFunction/CULTE/CUEUtranCellFDDLTE
+    platform: ITBBU
+    sheet: CUEUtranCellFDDLTE
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 小区标识, 用户标识, 频段指示, 上行链路的中心载频, 下行链路的中心载频, '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)']
+
+  - table: raw_itbbu_ecell_nb
+    moc: /ManagedElement/ENBDUFunction/DUNBIOT/CPResourceNB/ECellEquipmentFunctionNB
+    platform: ITBBU
+    sheet: ECellEquipmentFunctionNB
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 射频单元应用模式, 关联的基带池, 使用的扇区]
+
+  - table: raw_itbbu_du_carrier_nb
+    moc: /ManagedElement/ENBDUFunction/DUNBIOT/DUEUtranCellNBIoT/DUCarrierNB
+    platform: ITBBU
+    sheet: DUCarrierNB
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 基带资源配置]
+
+  - table: raw_itbbu_du_nb
+    moc: /ManagedElement/ENBDUFunction/DUNBIOT/DUEUtranCellNBIoT
+    platform: ITBBU
+    sheet: DUEUtranCellNBIoT
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 小区ID]
+
+  - table: raw_itbbu_cu_nb
+    moc: /ManagedElement/ENBCUCPFunction/CUNBIOT/CUEUtranCellNBIoT
+    platform: ITBBU
+    sheet: CUEUtranCellNBIoT
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 小区标识, 用户标识]
+
+  - table: raw_itbbu_cu_carrier_nb
+    moc: /ManagedElement/ENBCUCPFunction/CUNBIOT/CUEUtranCellNBIoT/CUCarrierNB
+    platform: ITBBU
+    sheet: CUCarrierNB
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, LDN, 上行链路的中心载频, 下行链路的中心载频]
+
+  # ==========================================================================
+  # SDR 原生 MO 数据表（全部按 (platform=SDR, MOC路径) 精确路由）
+  # ==========================================================================
+  - table: raw_sdr_me
+    moc: /ManagedElement
+    platform: SDR
+    sheet: ManagedElement
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型]
+
+  - table: raw_sdr_subrack
+    moc: /ManagedElement/Equipment/Rack/SubRack
+    platform: SDR
+    sheet: SubRack
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 子架类型, 子架描述信息]
+
+  - table: raw_sdr_device_group
+    moc: /ManagedElement/Equipment/Rack/SubRack/Slot/PlugInUnit/SdrDeviceGroup
+    platform: SDR
+    sheet: SdrDeviceGroup
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 单板产品信息_产品名称, 单板功能模式]
+
+  - table: raw_sdr_fiber_cable
+    moc: /ManagedElement/Equipment/FiberCable
+    platform: SDR
+    sheet: FiberCable
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 拓扑结构中的上级光口, 拓扑结构中的下级光口]
+
+  - table: raw_sdr_eth_cable
+    moc: /ManagedElement/Equipment/EthernetInterfaceCable
+    platform: SDR
+    sheet: EthernetInterfaceCable
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 拓扑结构中的上级以太网口, 拓扑结构中的下级以太网口]
+
+  - table: raw_sdr_ecell_fdd
+    moc: /ManagedElement/ENBFunctionFDD/ECellEquipmentFunction
+    platform: SDR
+    sheet: ECellEquipmentFunction
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 对象标识, 射频单元应用模式, 使用的RRU, 关联的基带设备]
+
+  - table: raw_sdr_eu_cell_fdd
+    moc: /ManagedElement/ENBFunctionFDD/EUtranCellFDD
+    platform: SDR
+    sheet: EUtranCellFDD
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 对象标识, 用户标识, 小区标识, 基带资源配置, '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)', 频段指示, '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)']
+
+  - table: raw_sdr_ecell_nb
+    moc: /ManagedElement/ENBFunctionNBIoT/ECellEquipmentFunctionNB
+    platform: SDR
+    sheet: ECellEquipmentFunctionNB
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 对象标识, 射频单元应用模式, 使用的RRU, 关联的基带设备]
+
+  - table: raw_sdr_carrier_nb
+    moc: /ManagedElement/ENBFunctionNBIoT/EUtranCellNBIoT/CarrierNB
+    platform: SDR
+    sheet: CarrierNB
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 基带资源配置, 频段指示, '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)']
+
+  - table: raw_sdr_eu_cell_nb
+    moc: /ManagedElement/ENBFunctionNBIoT/EUtranCellNBIoT
+    platform: SDR
+    sheet: EUtranCellNBIoT
+    optional: true
+    fallback_cols: [子网, 网元ID, 网元类型, LDN, 对象标识, 用户标识, 小区标识]
+
+queries:
+  - queries/01_macros_and_dicts.sql
+  - queries/02_itbbu_adapter.sql
+  - queries/03_sdr_adapter.sql
+  - queries/04_cdm_unified_and_ui.sql
+
+rules:
+  - rules.yaml
+
+views: views.yaml

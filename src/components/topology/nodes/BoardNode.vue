@@ -40,6 +40,26 @@ const isOver = computed(() => {
   return (props.data.board.configured_ratio || 0) > 1;
 });
 
+const opticalPortSummary = computed(() => {
+  const total = props.data.board.ext['total_optical_ports'];
+  const used = props.data.board.ext['used_optical_ports'];
+  const free = props.data.board.ext['free_optical_ports'];
+  if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+  const usedNum = typeof used === 'number' && Number.isFinite(used) ? used : 0;
+  const freeNum = typeof free === 'number' && Number.isFinite(free) ? free : Math.max(0, total - usedNum);
+  return {
+    total,
+    used: usedNum,
+    free: freeNum,
+    overflow: usedNum > total,
+  };
+});
+
+const platformLabel = computed(() => {
+  const p = String(props.data.board.ext['platform'] ?? props.data.board.ext['制式平台'] ?? '').trim();
+  return p === 'ITBBU' || p === 'SDR' ? p : '';
+});
+
 function ratBadgeClass(tech: string): string {
   const u = tech.toUpperCase();
   if (u.includes('NR')) return 'bg-sky-500/20 text-sky-300 border-sky-500/35';
@@ -69,7 +89,7 @@ function ratBadgeClass(tech: string): string {
           <span
             class="rounded bg-sky-500/20 border border-sky-500/35 px-1.5 py-0.5 text-[10px] font-bold text-sky-300"
           >
-            BBU
+            {{ platformLabel || 'BBU' }}
           </span>
           <span class="truncate text-xs font-semibold text-slate-100">
             {{ data.board.slot_label }}
@@ -97,6 +117,35 @@ function ratBadgeClass(tech: string): string {
           :title="`对象标识: ${data.board.board_id}`"
         >
           {{ data.board.board_id }}
+        </span>
+      </div>
+
+      <!-- Optical Port Usage & Free Port Indicator (from itbbu/sdr_equip_type.光口数) -->
+      <div
+        v-if="opticalPortSummary"
+        class="mt-1.5 flex items-center justify-between rounded border px-1.5 py-0.5 text-[10px] tabular-nums"
+        :class="
+          opticalPortSummary.overflow
+            ? 'border-rose-500/50 bg-rose-500/10 text-rose-300'
+            : opticalPortSummary.free === 0
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+              : 'border-slate-800 bg-slate-950/60 text-slate-300'
+        "
+      >
+        <span class="text-slate-400">光口</span>
+        <span class="font-mono">
+          已用 {{ opticalPortSummary.used }}/{{ opticalPortSummary.total }} ·
+          <strong
+            :class="
+              opticalPortSummary.overflow
+                ? 'text-rose-300'
+                : opticalPortSummary.free === 0
+                  ? 'text-amber-300'
+                  : 'text-emerald-300'
+            "
+          >
+            {{ opticalPortSummary.overflow ? '超配' : `剩 ${opticalPortSummary.free}` }}
+          </strong>
         </span>
       </div>
 

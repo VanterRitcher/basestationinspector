@@ -381,7 +381,7 @@ function isCellHighlighted(cellId: string): boolean {
                       }}
                     </span>
                     <span
-                      v-else
+                      v-else-if="cell.super_role === 'SECONDARY'"
                       class="shrink-0 rounded border border-cyan-400/70 bg-cyan-950 px-1 py-0.2 text-[9px] font-bold text-cyan-300"
                       :title="
                         cell.ext['CPList LDN'] && cell.ext['CPList LDN'] !== '—'
@@ -396,6 +396,13 @@ function isCellHighlighted(cellId: string): boolean {
                           ? `[辅·${cell.ext['cp_part_id']}]`
                           : '[辅]'
                       }}
+                    </span>
+                    <span
+                      v-else
+                      class="shrink-0 rounded border border-amber-400/50 bg-amber-950/70 px-1 py-0.2 text-[9px] font-bold text-amber-200"
+                      title="超级小区成员（原生 MO FDD-LTE 不区分主辅载波）"
+                    >
+                      [成员]
                     </span>
                     <span
                       v-if="cell.ext['制式']"

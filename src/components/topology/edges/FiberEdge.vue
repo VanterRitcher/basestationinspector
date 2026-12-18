@@ -31,10 +31,17 @@ const hasError = computed(() =>
   (props.data?.fiber.alerts ?? []).some((a) => a.level === 'ERROR')
 );
 
+const isEthernet = computed(() => {
+  const proto = (props.data?.fiber.protocol ?? '').toLowerCase();
+  const media = String(props.data?.fiber.ext?.['介质类型'] ?? '').toUpperCase();
+  return media === 'ETHERNET' || proto.includes('ethernet') || proto.includes('eth');
+});
+
 const strokeColor = computed(() => {
   if (props.data?.highlighted) return '#34d399'; // bright emerald green for physical path
   if (props.data?.selected) return '#38bdf8';
   if (hasError.value) return '#fb7185';
+  if (isEthernet.value) return '#a78bfa'; // violet for SDR Ethernet PB->pRRU cascade
   return '#64748b';
 });
 
@@ -59,6 +66,7 @@ const showLabel = computed(() => {
     :style="{
       stroke: strokeColor,
       strokeWidth,
+      strokeDasharray: isEthernet ? '5 3' : undefined,
       opacity: data?.dimmed ? 0.2 : 1,
       transition: 'stroke 150ms, stroke-width 150ms, opacity 150ms',
     }"
