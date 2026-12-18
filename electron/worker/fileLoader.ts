@@ -3,7 +3,13 @@ import path from 'node:path';
 import iconv from 'iconv-lite';
 import Papa from 'papaparse';
 import * as XLSX from 'xlsx';
-import type { SheetCandidate, SourceDirective, SourceMatchItem } from '@shared/types';
+import type {
+  PlatformKind,
+  SheetCandidate,
+  SourceDirective,
+  SourceMatchItem,
+  TableRoleKind,
+} from '@shared/types';
 
 export interface ParsedSheetData {
   candidate: SheetCandidate;
@@ -128,6 +134,280 @@ function findBestHeaderRowForCols(
   };
 }
 
+const DICT_SHEET_PLATFORM: Record<string, PlatformKind> = {
+  itbbu_equip_type: 'ITBBU',
+  itbbu_capacity: 'ITBBU',
+  sdr_equip_type: 'SDR',
+  sdr_capacity: 'SDR',
+  equip_type: 'DICT',
+  capacity: 'DICT',
+};
+
+const KNOWN_ITBBU_SHEETS = new Set([
+  'replaceableunit',
+  'ricable',
+  'bppoolfunction',
+  'rflink',
+  'aautxrxgroup',
+  'irrrutxrxgroup',
+  'prrutxrxgroup',
+  'sectorfunction',
+  'nrsectorcarrier',
+  'nrcarrier',
+  'carrierdl',
+  'carrierul',
+  'cplist',
+  'nrcelldu',
+  'enbcucpfunction',
+  'ecellequipfuncfddlte',
+  'dueutrancellfddlte',
+  'cueutrancellfddlte',
+  'ducarriernb',
+  'dueutrancellnbiot',
+  'cueutrancellnbiot',
+  'cucarriernb',
+]);
+
+const KNOWN_SDR_SHEETS = new Set([
+  'rack',
+  'subrack',
+  'slot',
+  'pluginunit',
+  'sdrdevicegroup',
+  'fibercable',
+  'ethernetinterfacecable',
+  'ecellequipmentfunction',
+  'eutrancellfdd',
+  'carriernb',
+  'eutrancellnbiot',
+]);
+
+function normalizeMocPath(raw: string): string {
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!cleaned) return '';
+  return cleaned.startsWith('/') ? cleaned : `/${cleaned}`;
+}
+
+function inferMocPathFromLdn(ldnValue: string): string | undefined {
+  const trimmed = ldnValue.trim();
+  if (!trimmed || !trimmed.includes('=')) return undefined;
+  const segments = trimmed
+    .split(',')
+    .map((seg) => seg.trim())
+    .map((seg) => {
+      const eq = seg.indexOf('=');
+      return eq > 0 ? seg.slice(0, eq).trim() : '';
+    })
+    .filter((s) => /^[A-Za-z][A-Za-z0-9_]*$/.test(s));
+  if (segments.length === 0) return undefined;
+  if (segments[0].toLowerCase() === 'managedelement') {
+    return '/' + segments.join('/');
+  }
+  return '/ManagedElement/' + segments.join('/');
+}
+
+function inferPlatformFromMoc(mocPath?: string): PlatformKind {
+  if (!mocPath) return 'UNKNOWN';
+  const m = mocPath.toLowerCase();
+  if (
+    m.includes('/sdrdevicegroup') ||
+    m.includes('/fibercable') ||
+    m.includes('/ethernetinterfacecable') ||
+    m.includes('/enbfunctionfdd') ||
+    m.includes('/enbfunctionnbiot') ||
+    m.includes('/subrack') ||
+    m.includes('/pluginunit')
+  ) {
+    return 'SDR';
+  }
+  if (
+    m.includes('/replaceableunit') ||
+    m.includes('/ricable') ||
+    m.includes('/bppoolfunction') ||
+    m.includes('/sectorfunction') ||
+    m.includes('/nrradioinfrastructure') ||
+    m.includes('/gnbdufunction') ||
+    m.includes('/enbdufunction') ||
+    m.includes('/enbcucpfunction')
+  ) {
+    return 'ITBBU';
+  }
+  return 'UNKNOWN';
+}
+
+function sampleColumnValues(
+  rawRows: string[][],
+  headerRowIndex: number,
+  colName: string,
+  maxSamples = 15
+): string[] {
+  const headers = (rawRows[headerRowIndex] ?? []).map((h) => h.trim());
+  const idx = headers.findIndex((h) => h === colName);
+  if (idx < 0) return [];
+  const out: string[] = [];
+  for (let r = headerRowIndex + 1; r < rawRows.length && out.length < maxSamples; r++) {
+    const val = (rawRows[r]?.[idx] ?? '').trim();
+    if (val) out.push(val);
+  }
+  return out;
+}
+
+function inferPlatformFromNeTypeSamples(samples: string[]): PlatformKind {
+  for (const s of samples) {
+    const u = s.toUpperCase();
+    if (u.includes('SDR')) return 'SDR';
+    if (u.includes('ITBBU') || u.includes('IT-BBU')) return 'ITBBU';
+  }
+  return 'UNKNOWN';
+}
+
+function classifySingleCandidate(item: ParsedSheetData, workbookPlatform: PlatformKind): void {
+  const { candidate, rawRows } = item;
+  const sheetKey =
+    candidate.sheetName === '__CSV__'
+      ? getCsvStem(candidate.fileName)
+      : candidate.sheetName.trim();
+  const sheetLower = sheetKey.toLowerCase();
+  const headerSet = new Set(candidate.headers.map((h) => h.trim()));
+
+  if (candidate.tableRole === 'META_INDEX') {
+    if (!candidate.platformHint || candidate.platformHint === 'UNKNOWN') {
+      candidate.platformHint = workbookPlatform;
+    }
+    return;
+  }
+
+  // Dictionary tables
+  if (sheetLower in DICT_SHEET_PLATFORM) {
+    candidate.tableRole = 'DICT';
+    candidate.platformHint = DICT_SHEET_PLATFORM[sheetLower];
+    return;
+  }
+
+  const hasNeId = headerSet.has('网元ID') || headerSet.has('meid');
+  const hasLdn = headerSet.has('LDN');
+  const isManagedElement = sheetLower === 'managedelement' && hasNeId;
+
+  if (isManagedElement) {
+    candidate.tableRole = 'MO_NODE';
+    if (!candidate.mocPath) candidate.mocPath = '/ManagedElement';
+  } else if (hasLdn && hasNeId) {
+    candidate.tableRole = 'MO_NODE';
+    if (!candidate.mocPath) {
+      const ldnSamples = sampleColumnValues(rawRows, candidate.headerRowIndex, 'LDN', 5);
+      for (const ldn of ldnSamples) {
+        const inferred = inferMocPathFromLdn(ldn);
+        if (inferred) {
+          candidate.mocPath = inferred;
+          break;
+        }
+      }
+    }
+  } else if (candidate.mocPath) {
+    candidate.tableRole = 'MO_NODE';
+  } else {
+    candidate.tableRole = 'EXT_TABLE';
+  }
+
+  // Platform inference priority: mocPath > workbookPlatform > 网元类型 samples > known sheet name
+  const fromMoc = inferPlatformFromMoc(candidate.mocPath);
+  if (fromMoc !== 'UNKNOWN') {
+    candidate.platformHint = fromMoc;
+  } else if (workbookPlatform !== 'UNKNOWN') {
+    candidate.platformHint = workbookPlatform;
+  } else {
+    const neTypeSamples = sampleColumnValues(rawRows, candidate.headerRowIndex, '网元类型', 10);
+    const fromNeType = inferPlatformFromNeTypeSamples(neTypeSamples);
+    if (fromNeType !== 'UNKNOWN') {
+      candidate.platformHint = fromNeType;
+    } else if (KNOWN_SDR_SHEETS.has(sheetLower)) {
+      candidate.platformHint = 'SDR';
+    } else if (KNOWN_ITBBU_SHEETS.has(sheetLower)) {
+      candidate.platformHint = 'ITBBU';
+    } else {
+      candidate.platformHint = candidate.tableRole === 'EXT_TABLE' ? 'EXT' : 'UNKNOWN';
+    }
+  }
+}
+
+/**
+ * Enriches all sheets in one Excel workbook using its optional `index` sheet (`索引` -> `MOC路径`).
+ */
+function enrichWorkbookCandidates(results: ParsedSheetData[]): void {
+  const mocBySheetLower = new Map<string, string>();
+  let workbookPlatform: PlatformKind = 'UNKNOWN';
+
+  // 1. Parse `index` sheet if present
+  for (const item of results) {
+    const sheetLower = item.candidate.sheetName.trim().toLowerCase();
+    const headerCheck = findBestHeaderRowForCols(
+      item.rawRows,
+      ['索引', 'MOC路径'],
+      item.candidate.headerRowIndex
+    );
+    if (sheetLower === 'index' && headerCheck.missingCols.length === 0) {
+      item.candidate.tableRole = 'META_INDEX';
+      item.candidate.headerRowIndex = headerCheck.headerRowIndex;
+      item.candidate.headers = (item.rawRows[headerCheck.headerRowIndex] ?? []).map((h) =>
+        h.trim()
+      );
+      const idxCol = item.candidate.headers.indexOf('索引');
+      const mocCol = item.candidate.headers.indexOf('MOC路径');
+      for (let r = headerCheck.headerRowIndex + 1; r < item.rawRows.length; r++) {
+        const row = item.rawRows[r] ?? [];
+        const sName = (row[idxCol] ?? '').trim();
+        const mPath = normalizeMocPath(row[mocCol] ?? '');
+        if (sName && mPath) {
+          mocBySheetLower.set(sName.toLowerCase(), mPath);
+          if (workbookPlatform === 'UNKNOWN') {
+            workbookPlatform = inferPlatformFromMoc(mPath);
+          }
+        }
+      }
+      break;
+    }
+  }
+
+  // 2. Fallback workbook platform detection from ManagedElement or known sheet names
+  if (workbookPlatform === 'UNKNOWN') {
+    for (const item of results) {
+      const sheetLower = item.candidate.sheetName.trim().toLowerCase();
+      if (KNOWN_SDR_SHEETS.has(sheetLower)) {
+        workbookPlatform = 'SDR';
+        break;
+      }
+      if (KNOWN_ITBBU_SHEETS.has(sheetLower)) {
+        workbookPlatform = 'ITBBU';
+        break;
+      }
+    }
+  }
+  if (workbookPlatform === 'UNKNOWN') {
+    const meSheet = results.find(
+      (i) => i.candidate.sheetName.trim().toLowerCase() === 'managedelement'
+    );
+    if (meSheet) {
+      const samples = sampleColumnValues(
+        meSheet.rawRows,
+        meSheet.candidate.headerRowIndex,
+        '网元类型',
+        10
+      );
+      workbookPlatform = inferPlatformFromNeTypeSamples(samples);
+    }
+  }
+
+  // 3. Apply mocPath + tableRole + platformHint to each sheet
+  for (const item of results) {
+    const sLower = item.candidate.sheetName.trim().toLowerCase();
+    const mappedMoc = mocBySheetLower.get(sLower);
+    if (mappedMoc) {
+      item.candidate.mocPath = mappedMoc;
+    }
+    classifySingleCandidate(item, workbookPlatform);
+  }
+}
+
 /**
  * Scans one CSV or Excel file and returns all SheetCandidates (1 for CSV, N for multi-sheet Excel).
  */
@@ -166,7 +446,9 @@ export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
       estimatedRowCount,
     };
 
-    return [{ candidate, rawRows }];
+    const single: ParsedSheetData = { candidate, rawRows };
+    classifySingleCandidate(single, 'UNKNOWN');
+    return [single];
   }
 
   if (ext === '.xlsx' || ext === '.xls') {
@@ -209,6 +491,7 @@ export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
       };
       results.push({ candidate, rawRows });
     }
+    enrichWorkbookCandidates(results);
     return results;
   }
 
@@ -232,6 +515,87 @@ export function matchDirectivesToCandidates(
   const matches: SourceMatchItem[] = [];
 
   for (const directive of directives) {
+    // --- Mode A0: Exact MOC Path routing (`moc` attribute, disambiguates same-name ITBBU/SDR sheets) ---
+    if (directive.mocPath) {
+      const targetMoc = normalizeMocPath(directive.mocPath).toLowerCase();
+      const mocHits: Array<{
+        item: ParsedSheetData;
+        headerRowIndex: number;
+        missingCols: string[];
+        score: number;
+      }> = [];
+
+      for (const item of parsedSheets) {
+        const { candidate, rawRows } = item;
+        if (candidate.tableRole === 'META_INDEX') continue;
+        if (
+          directive.platform &&
+          candidate.platformHint &&
+          candidate.platformHint !== 'UNKNOWN' &&
+          candidate.platformHint !== directive.platform
+        ) {
+          continue;
+        }
+        const candMoc = candidate.mocPath ? normalizeMocPath(candidate.mocPath).toLowerCase() : '';
+        if (candMoc !== targetMoc) continue;
+
+        const colCheck = findBestHeaderRowForCols(
+          rawRows,
+          directive.mustCols,
+          candidate.headerRowIndex
+        );
+        const colRatio =
+          directive.mustCols.length > 0
+            ? colCheck.matchedCount / directive.mustCols.length
+            : 1;
+        mocHits.push({
+          item,
+          headerRowIndex: colCheck.headerRowIndex,
+          missingCols: colCheck.missingCols,
+          score: 120 + Math.round(colRatio * 50) + (colCheck.missingCols.length === 0 ? 20 : 0),
+        });
+      }
+
+      if (mocHits.length > 0) {
+        mocHits.sort((a, b) => b.score - a.score);
+        const primary = mocHits[0];
+        const allIds = mocHits.map((h) => h.item.candidate.id);
+        for (const id of allIds) usedCandidateIds.add(id);
+        const isComplete = primary.missingCols.length === 0;
+        const multiHint =
+          mocHits.length > 1 ? `（合并 ${mocHits.length} 个文件中的同 MOC 工作表）` : '';
+        matches.push({
+          directive,
+          matchedCandidateId: primary.item.candidate.id,
+          matchedCandidateIds: allIds,
+          headerRowIndex: primary.headerRowIndex,
+          matchScore: primary.score,
+          missingCols: primary.missingCols,
+          status: isComplete ? 'MATCHED' : 'PARTIAL',
+          matchReason: isComplete
+            ? `MOC 路径 "${directive.mocPath}" 精确路由${multiHint} (表头第 ${primary.headerRowIndex + 1} 行)`
+            : `MOC 路径命中${multiHint}，但缺失列: ${primary.missingCols.join(', ')}`,
+        });
+        continue;
+      }
+
+      if (!directive.sheet && !directive.sheetRegex) {
+        matches.push({
+          directive,
+          matchedCandidateId: null,
+          matchedCandidateIds: [],
+          headerRowIndex: 0,
+          matchScore: 0,
+          missingCols: directive.optional ? [] : [...directive.mustCols],
+          status: directive.optional ? 'OPTIONAL_EMPTY' : 'MISSING_REQUIRED',
+          matchReason: directive.optional
+            ? `未找到可选 MOC 路径 "${directive.mocPath}"，将自动创建 0 行空壳表`
+            : `未找到必需 MOC 路径 "${directive.mocPath}"，请补充导入文件`,
+        });
+        continue;
+      }
+    }
+
     // --- Mode A: Worksheet-name-first indexing (`sheet` or `sheet_regex`) ---
     if (directive.sheet || directive.sheetRegex) {
       const targetLower = (directive.sheet ?? '').trim().toLowerCase();
@@ -262,6 +626,15 @@ export function matchDirectivesToCandidates(
 
       for (const item of parsedSheets) {
         const { candidate, rawRows } = item;
+        if (candidate.tableRole === 'META_INDEX') continue;
+        if (
+          directive.platform &&
+          candidate.platformHint &&
+          candidate.platformHint !== 'UNKNOWN' &&
+          candidate.platformHint !== directive.platform
+        ) {
+          continue;
+        }
         const sheetKey =
           candidate.sheetName === '__CSV__'
             ? getCsvStem(candidate.fileName)

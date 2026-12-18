@@ -9,6 +9,8 @@ export interface SourceDirective {
   table: string;
   sheet?: string;
   sheetRegex?: string;
+  mocPath?: string;
+  platform?: 'ITBBU' | 'SDR' | 'DICT' | 'EXT';
   fileRegex: string;
   mustCols: string[];
   optional: boolean;
@@ -50,6 +52,9 @@ export interface ParsedSqlTemplate {
 
 // --- File & Sheet Preflight ---
 
+export type PlatformKind = 'ITBBU' | 'SDR' | 'DICT' | 'EXT' | 'UNKNOWN';
+export type TableRoleKind = 'META_INDEX' | 'MO_NODE' | 'DICT' | 'EXT_TABLE';
+
 export interface SheetCandidate {
   id: string; // `${filePath}::${sheetName}`
   filePath: string;
@@ -62,6 +67,10 @@ export interface SheetCandidate {
   headers: string[];
   previewRows: string[][]; // First few raw rows (up to 10) for header adjustment / inspection
   estimatedRowCount: number;
+  // Stage 1: MO index & auto-discovery metadata
+  mocPath?: string;
+  platformHint?: PlatformKind;
+  tableRole?: TableRoleKind;
 }
 
 export interface SourceMatchItem {
@@ -108,6 +117,117 @@ export interface ResultDatasetMeta {
   columns: string[];
 }
 
+// --- Stage 1: MO Tree Auto-Discovery & Session Capabilities ---
+
+export interface MoCatalogEntry {
+  tableName: string; // DuckDB table name (e.g. mo_itbbu_replaceableunit, ext_capacity)
+  sheetName: string;
+  mocPath: string | null; // e.g. /ManagedElement/Equipment/ReplaceableUnit
+  moClass: string; // last segment of MOC path or sheetName
+  platform: PlatformKind;
+  tableRole: TableRoleKind;
+  rowCount: number;
+  columns: string[];
+  refColumns: string[]; // Auto-sniffed LDN reference columns
+  sourceLabel: string;
+  isAutoDiscovered: boolean;
+}
+
+export interface MoTreeSummaryNode {
+  key: string; // `${platform}:${mocPath}`
+  mocPath: string;
+  moClass: string;
+  platform: PlatformKind;
+  tableName: string | null; // null if virtual intermediate path node
+  sheetName: string | null;
+  rowCount: number;
+  isVirtual: boolean;
+  isAutoDiscovered: boolean;
+  refColumns: string[];
+  children: MoTreeSummaryNode[];
+}
+
+export interface MoRefEdge {
+  ne_id: string;
+  src_table: string;
+  src_sheet: string;
+  src_ldn: string;
+  src_col: string;
+  raw_target: string;
+  target_ldn: string;
+  target_mo_class: string;
+  target_table: string | null;
+  target_sheet: string | null;
+  target_exists: boolean;
+  target_class_loaded: boolean;
+}
+
+export interface MoInstancesQuery {
+  tableName: string;
+  page: number; // 1-based
+  pageSize: number;
+  neId?: string;
+  search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+}
+
+export interface MoInstancesResult {
+  tableName: string;
+  entry: MoCatalogEntry;
+  columns: string[];
+  refColumns: string[];
+  rows: Record<string, unknown>[];
+  total: number;
+  page: number;
+  pageSize: number;
+  availableNeIds: string[];
+}
+
+export interface MoLdnInspectResult {
+  found: boolean;
+  neId: string;
+  ldn: string;
+  tableName: string | null;
+  sheetName: string | null;
+  mocPath: string | null;
+  platform: PlatformKind;
+  row: Record<string, unknown> | null;
+  parentLdn: string | null;
+  outgoingRefs: MoRefEdge[];
+  incomingRefs: MoRefEdge[];
+}
+
+export interface VizPanelMeta {
+  id: string;
+  title: string;
+  vizType: 'chart' | 'graph' | 'matrix';
+  chartKind?: 'bar' | 'line' | 'pie' | 'histogram';
+  tableName: string;
+  config: Record<string, string>;
+  rowCount: number;
+}
+
+export interface NeDetailPanelMeta {
+  id: string;
+  title: string;
+  panelType: 'table' | 'kv';
+  tableName: string;
+}
+
+export interface SessionCapabilities {
+  mode: 'sql-template' | 'mo-discovery' | 'rule-pack';
+  activePlatforms: PlatformKind[];
+  hasNeList: boolean;
+  hasTopology: boolean;
+  hasCellTree: boolean;
+  hasMoTree: boolean;
+  discoveredMoCount: number;
+  danglingRefCount: number;
+  vizPanels: VizPanelMeta[];
+  nePanels: NeDetailPanelMeta[];
+}
+
 export interface BuildSummary {
   sessionId: string;
   templateName: string;
@@ -123,6 +243,9 @@ export interface BuildSummary {
   views: ResultDatasetMeta[];
   neCount: number;
   warnings: string[];
+  capabilities: SessionCapabilities;
+  moCatalog?: MoCatalogEntry[];
+  moTreeSummary?: MoTreeSummaryNode[];
 }
 
 export interface ColumnFilterSpec {

@@ -8,6 +8,7 @@ const workspace = useWorkspaceStore();
 const loadedTables = computed(() => workspace.buildSummary?.loadedTables ?? []);
 const checks = computed(() => workspace.buildSummary?.checks ?? []);
 const views = computed(() => workspace.buildSummary?.views ?? []);
+const caps = computed(() => workspace.capabilities);
 </script>
 
 <template>
@@ -65,6 +66,18 @@ const views = computed(() => workspace.buildSummary?.views ?? []);
             <dt class="text-slate-400">网元数量</dt>
             <dd class="font-mono text-slate-200 tabular-nums">
               {{ workspace.buildSummary?.neCount ?? 0 }}
+            </dd>
+          </div>
+          <div v-if="caps" class="flex justify-between gap-2 pt-1 border-t border-slate-800/80">
+            <dt class="text-slate-400">模式 / 平台</dt>
+            <dd class="font-mono text-[11px] text-teal-300">
+              {{ caps.mode }} · {{ caps.activePlatforms.join('+') || '—' }}
+            </dd>
+          </div>
+          <div v-if="caps" class="flex justify-between gap-2">
+            <dt class="text-slate-400">能力开关</dt>
+            <dd class="font-mono text-[10px] text-slate-300">
+              MO:{{ caps.discoveredMoCount }} · Topo:{{ caps.hasTopology ? 'Y' : 'N' }} · 悬空:{{ caps.danglingRefCount }}
             </dd>
           </div>
         </dl>

@@ -212,11 +212,18 @@ export function parseSqlTemplateContent(
           }
           seenSourceTables.add(attrs.table);
           const optional = (attrs.optional ?? 'false').toLowerCase() === 'true';
+          const rawPlat = (attrs.platform ?? '').toUpperCase();
+          const platform =
+            rawPlat === 'ITBBU' || rawPlat === 'SDR' || rawPlat === 'DICT' || rawPlat === 'EXT'
+              ? rawPlat
+              : undefined;
           sources.push({
             table: attrs.table,
             sheet: attrs.sheet,
             sheetRegex: attrs.sheet_regex,
-            fileRegex: attrs.file_regex ?? (attrs.sheet ? '' : '.*'),
+            mocPath: attrs.moc || attrs.moc_path,
+            platform,
+            fileRegex: attrs.file_regex ?? (attrs.sheet || attrs.moc || attrs.moc_path ? '' : '.*'),
             mustCols: splitCommaList(attrs.must_cols),
             optional,
             fallbackCols: splitCommaList(attrs.fallback_cols),

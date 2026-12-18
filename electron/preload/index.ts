@@ -20,6 +20,9 @@ const api: BsiRendererApi = {
   executeBuild(params) {
     return ipcRenderer.invoke(IPC_CHANNELS.EXECUTE_BUILD, params);
   },
+  executeMoDiscovery(params) {
+    return ipcRenderer.invoke(IPC_CHANNELS.EXECUTE_MO_DISCOVERY, params);
+  },
   queryDataset(query) {
     return ipcRenderer.invoke(IPC_CHANNELS.QUERY_DATASET, query);
   },
@@ -28,6 +31,15 @@ const api: BsiRendererApi = {
   },
   queryNeTopology(neId) {
     return ipcRenderer.invoke(IPC_CHANNELS.QUERY_NE_TOPOLOGY, neId);
+  },
+  queryMoCatalog() {
+    return ipcRenderer.invoke(IPC_CHANNELS.QUERY_MO_CATALOG);
+  },
+  queryMoInstances(query) {
+    return ipcRenderer.invoke(IPC_CHANNELS.QUERY_MO_INSTANCES, query);
+  },
+  inspectMoLdn(params) {
+    return ipcRenderer.invoke(IPC_CHANNELS.INSPECT_MO_LDN, params);
   },
   exportExcel(req) {
     return ipcRenderer.invoke(IPC_CHANNELS.EXPORT_EXCEL, req);

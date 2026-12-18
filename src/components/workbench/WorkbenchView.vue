@@ -8,6 +8,7 @@ import {
   FileCode2,
   FileSpreadsheet,
   FolderOpen,
+  FolderTree,
   Play,
   Table2,
   UploadCloud,
@@ -166,6 +167,21 @@ function handleDrop(event: DragEvent) {
           >
             <FolderOpen class="h-3.5 w-3.5 text-amber-400" />
             <span>添加 CSV / Excel</span>
+          </button>
+
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
+            :class="
+              workspace.dataFilePaths.length > 0 && !workspace.isBusy
+                ? 'border-teal-500/50 bg-teal-500/15 text-teal-200 hover:bg-teal-500/25'
+                : 'border-slate-800 bg-slate-800 text-slate-500 cursor-not-allowed'
+            "
+            :disabled="workspace.dataFilePaths.length === 0 || workspace.isBusy"
+            @click="workspace.runMoDiscovery()"
+          >
+            <FolderTree class="h-3.5 w-3.5" />
+            <span>构建 MO 树</span>
           </button>
 
           <button

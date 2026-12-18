@@ -5,15 +5,23 @@ import type {
   BuildSummary,
   ColumnFilterSpec,
   ConfirmedSourceMapping,
+  MoCatalogEntry,
+  MoInstancesQuery,
+  MoInstancesResult,
+  MoLdnInspectResult,
+  MoRefEdge,
+  MoTreeSummaryNode,
   NeListQuery,
   NeListResult,
   NeTopologyPayload,
   PagedTableQuery,
   PagedTableResult,
+  PlatformKind,
   PortInfo,
   PreflightResult,
   ResultDatasetMeta,
   RfUnitType,
+  SessionCapabilities,
   SuperRole,
   TraceItem,
   UiBoard,
@@ -30,6 +38,7 @@ import {
   scanFileToCandidates,
   type ParsedSheetData,
 } from './fileLoader';
+import { buildMoTreeInDuckDB, parseLdn } from './moTreeBuilder';
 
 function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
@@ -77,15 +86,6 @@ function toNullableString(raw: unknown): string | null {
   const s = String(raw).trim();
   return s.length > 0 ? s : null;
 }
-
-const REQUIRED_UI_VIEWS = [
-  'v_ui_ne_list',
-  'v_ui_pools',
-  'v_ui_boards',
-  'v_ui_rf_units',
-  'v_ui_fibers',
-  'v_ui_cells',
-] as const;
 
 const INTERNAL_HIDDEN_COLUMNS = new Set(['_ne_id']);
 const MAX_DISTINCT_FILTER_VALUES = 200;
@@ -156,6 +156,9 @@ export class InMemoryDuckDBEngine {
   private sessionId: string | null = null;
   private cachedSheets = new Map<string, ParsedSheetData>();
   private datasets = new Map<string, ResultDatasetMeta>();
+  private moCatalog: MoCatalogEntry[] = [];
+  private moTreeSummary: MoTreeSummaryNode[] = [];
+  private currentCapabilities: SessionCapabilities | null = null;
 
   /**
    * Strict Zero-Persistence teardown: closes memory DB connection & instance and clears all caches.
@@ -176,6 +179,9 @@ export class InMemoryDuckDBEngine {
     this.sessionId = null;
     this.cachedSheets.clear();
     this.datasets.clear();
+    this.moCatalog = [];
+    this.moTreeSummary = [];
+    this.currentCapabilities = null;
   }
 
   public getDatasetMetas(): ResultDatasetMeta[] {
@@ -439,17 +445,35 @@ export class InMemoryDuckDBEngine {
       }
     }
 
-    // 3. Validate presence of the 6 fixed UI contract views
-    const warnings: string[] = [];
-    for (const viewName of REQUIRED_UI_VIEWS) {
-      const exists = await this.tableExists(viewName);
-      if (!exists) {
-        warnings.push(`SQL 模板未物化前端契约视图 "${viewName}"，相关展示功能将为空`);
-      }
+    // 3. Index scanned sheets into MO tree tables so MO Browser is also available alongside SQL template
+    this.moCatalog = [];
+    this.moTreeSummary = [];
+    let activePlatforms: PlatformKind[] = [];
+    let discoveredMoCount = 0;
+    let danglingRefCount = 0;
+    if (this.cachedSheets.size > 0) {
+      const moOut = await buildMoTreeInDuckDB(this.conn, Array.from(this.cachedSheets.values()), {
+        buildFallbackNeList: false,
+      });
+      this.moCatalog = moOut.catalog;
+      this.moTreeSummary = moOut.tree;
+      activePlatforms = moOut.activePlatforms;
+      discoveredMoCount = moOut.discoveredMoCount;
+      danglingRefCount = moOut.danglingRefCount;
     }
 
+    // 4. Capability detection (decoupled from rigid 6-view requirement)
+    const warnings: string[] = [];
+    const capabilities = await this.detectSessionCapabilities(
+      'sql-template',
+      activePlatforms,
+      discoveredMoCount,
+      danglingRefCount
+    );
+    this.currentCapabilities = capabilities;
+
     let neCount = 0;
-    if (await this.tableExists('v_ui_ne_list')) {
+    if (capabilities.hasNeList) {
       const reader = await this.conn.runAndReadAll('SELECT COUNT(*) AS cnt FROM v_ui_ne_list');
       const rows = reader.getRowObjectsJson();
       neCount = toNumber(rows[0]?.cnt, 0);
@@ -465,6 +489,310 @@ export class InMemoryDuckDBEngine {
       views,
       neCount,
       warnings,
+      capabilities,
+      moCatalog: this.moCatalog,
+      moTreeSummary: this.moTreeSummary,
+    };
+  }
+
+  /**
+   * Stage 1 pure MO Tree Auto-Discovery Mode (zero SQL template required).
+   * Scans all imported Excel/CSV files, parses `index` sheets for MOC routing,
+   * auto-discovers unknown MO nodes & LDN references, and checks dangling references.
+   */
+  public async executeMoDiscovery(dataFilePaths: string[]): Promise<BuildSummary> {
+    if (!dataFilePaths || dataFilePaths.length === 0) {
+      throw new Error('请至少导入一个网管导出 Excel / CSV 数据文件');
+    }
+
+    const startMs = Date.now();
+    this.cachedSheets.clear();
+    const allParsedSheets: ParsedSheetData[] = [];
+    for (const fp of dataFilePaths) {
+      const sheets = scanFileToCandidates(fp);
+      for (const item of sheets) {
+        this.cachedSheets.set(item.candidate.id, item);
+        allParsedSheets.push(item);
+      }
+    }
+
+    try {
+      this.conn?.closeSync();
+    } catch {
+      // ignore
+    }
+    try {
+      this.instance?.closeSync();
+    } catch {
+      // ignore
+    }
+
+    this.instance = await DuckDBInstance.create(':memory:');
+    this.conn = await this.instance.connect();
+    this.sessionId = crypto.randomUUID();
+    this.datasets.clear();
+    this.moCatalog = [];
+    this.moTreeSummary = [];
+
+    const moOut = await buildMoTreeInDuckDB(this.conn, allParsedSheets, {
+      buildFallbackNeList: true,
+    });
+    this.moCatalog = moOut.catalog;
+    this.moTreeSummary = moOut.tree;
+
+    const checks: ResultDatasetMeta[] = [];
+    if (moOut.danglingCheckMeta) {
+      checks.push(moOut.danglingCheckMeta);
+      this.datasets.set(moOut.danglingCheckMeta.id, moOut.danglingCheckMeta);
+    }
+
+    await this.conn.run(`
+      CREATE OR REPLACE TABLE __view_mo_catalog_overview AS
+      SELECT
+        platform AS "制式平台",
+        table_role AS "表角色",
+        sheet_name AS "工作表名",
+        COALESCE(NULLIF(moc_path, ''), '—') AS "MOC路径",
+        row_count AS "记录数",
+        CASE WHEN is_auto_discovered THEN '自动发现新MO' ELSE '标准表' END AS "发现类型",
+        source_label AS "来源文件"
+      FROM _mo_catalog
+      ORDER BY platform, table_role, moc_path, sheet_name
+    `);
+    const catalogViewMeta = await this.inspectMaterializedDataset(
+      'mo_catalog_overview',
+      'view',
+      'MO 节点与数据表目录',
+      'MO目录总览',
+      '__view_mo_catalog_overview'
+    );
+    const views: ResultDatasetMeta[] = [catalogViewMeta];
+    this.datasets.set(catalogViewMeta.id, catalogViewMeta);
+
+    const capabilities = await this.detectSessionCapabilities(
+      'mo-discovery',
+      moOut.activePlatforms,
+      moOut.discoveredMoCount,
+      moOut.danglingRefCount
+    );
+    this.currentCapabilities = capabilities;
+
+    const platLabel =
+      moOut.activePlatforms.length > 0 ? moOut.activePlatforms.join(' + ') : '通用MO';
+
+    return {
+      sessionId: this.sessionId,
+      templateName: `MO 树自动发现 (${platLabel})`,
+      executedAt: new Date().toISOString(),
+      durationMs: Date.now() - startMs,
+      loadedTables: moOut.loadedTables,
+      checks,
+      views,
+      neCount: moOut.neCount,
+      warnings: [],
+      capabilities,
+      moCatalog: this.moCatalog,
+      moTreeSummary: this.moTreeSummary,
+    };
+  }
+
+  private async detectSessionCapabilities(
+    mode: SessionCapabilities['mode'],
+    activePlatforms: PlatformKind[],
+    discoveredMoCount: number,
+    danglingRefCount: number
+  ): Promise<SessionCapabilities> {
+    const [hasNeList, hasBoards, hasRfUnits, hasFibers, hasCells] = await Promise.all([
+      this.tableExists('v_ui_ne_list'),
+      this.tableExists('v_ui_boards'),
+      this.tableExists('v_ui_rf_units'),
+      this.tableExists('v_ui_fibers'),
+      this.tableExists('v_ui_cells'),
+    ]);
+
+    return {
+      mode,
+      activePlatforms,
+      hasNeList,
+      hasTopology: hasBoards && hasRfUnits && hasFibers,
+      hasCellTree: hasCells,
+      hasMoTree: this.moCatalog.length > 0,
+      discoveredMoCount,
+      danglingRefCount,
+      vizPanels: [],
+      nePanels: [],
+    };
+  }
+
+  public getCapabilities(): SessionCapabilities | null {
+    return this.currentCapabilities;
+  }
+
+  public queryMoCatalog(): { catalog: MoCatalogEntry[]; tree: MoTreeSummaryNode[] } {
+    return {
+      catalog: this.moCatalog,
+      tree: this.moTreeSummary,
+    };
+  }
+
+  public async queryMoInstances(query: MoInstancesQuery): Promise<MoInstancesResult> {
+    const conn = this.getConnection();
+    const entry = this.moCatalog.find((c) => c.tableName === query.tableName);
+    if (!entry) {
+      throw new Error(`未找到 MO 数据表: ${query.tableName}`);
+    }
+
+    const reader = await conn.runAndReadAll(`SELECT * FROM ${quoteIdent(entry.tableName)}`);
+    const allRows = reader.getRowObjectsJson() as Record<string, unknown>[];
+
+    const neSet = new Set<string>();
+    for (const r of allRows) {
+      const nid = toStringVal(r._ne_id).trim();
+      if (nid) neSet.add(nid);
+    }
+    const availableNeIds = Array.from(neSet).sort((a, b) =>
+      a.localeCompare(b, 'zh-CN', { numeric: true })
+    );
+
+    const visibleCols = entry.columns;
+    const neFilter = (query.neId ?? '').trim();
+    const search = (query.search ?? '').trim().toLowerCase();
+
+    const filtered = allRows.filter((row) => {
+      if (neFilter && toStringVal(row._ne_id).trim() !== neFilter) return false;
+      if (search) {
+        const hit = visibleCols.some((c) => cellToFilterString(row[c]).toLowerCase().includes(search));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    const sortBy = (query.sortBy ?? '').trim();
+    const sortDir: 1 | -1 = query.sortDir === 'desc' ? -1 : 1;
+    const sorted =
+      sortBy && visibleCols.includes(sortBy)
+        ? [...filtered].sort((a, b) => compareDisplayValues(a[sortBy], b[sortBy], sortDir))
+        : filtered;
+
+    const page = Math.max(1, query.page || 1);
+    const pageSize = Math.max(1, Math.min(500, query.pageSize || 50));
+    const offset = (page - 1) * pageSize;
+
+    return {
+      tableName: entry.tableName,
+      entry,
+      columns: visibleCols,
+      refColumns: entry.refColumns,
+      rows: sorted.slice(offset, offset + pageSize),
+      total: sorted.length,
+      page,
+      pageSize,
+      availableNeIds,
+    };
+  }
+
+  public async inspectMoLdn(
+    neId: string,
+    ldn: string,
+    preferredTable?: string
+  ): Promise<MoLdnInspectResult> {
+    const conn = this.getConnection();
+    const cleanNeId = neId.trim();
+    const cleanLdn = ldn.trim();
+
+    const nodeReader = await conn.runAndReadAll(
+      `SELECT ne_id, ldn, parent_ldn, moc_path, platform, table_name, sheet_name
+       FROM _mo_tree_nodes
+       WHERE ne_id = $1 AND ldn = $2`,
+      [cleanNeId, cleanLdn]
+    );
+    const nodeRows = nodeReader.getRowObjectsJson() as Record<string, unknown>[];
+    const pickedNode =
+      (preferredTable ? nodeRows.find((r) => toStringVal(r.table_name) === preferredTable) : null) ??
+      nodeRows[0] ??
+      null;
+
+    const outReader = await conn.runAndReadAll(
+      `SELECT ne_id, src_table, src_sheet, src_ldn, src_col, raw_target, target_ldn,
+              target_mo_class, target_table, target_sheet, target_exists, target_class_loaded
+       FROM _mo_ref_edges
+       WHERE ne_id = $1 AND src_ldn = $2
+       ORDER BY src_col, target_ldn`,
+      [cleanNeId, cleanLdn]
+    );
+    const inReader = await conn.runAndReadAll(
+      `SELECT ne_id, src_table, src_sheet, src_ldn, src_col, raw_target, target_ldn,
+              target_mo_class, target_table, target_sheet, target_exists, target_class_loaded
+       FROM _mo_ref_edges
+       WHERE ne_id = $1 AND target_ldn = $2
+       ORDER BY src_sheet, src_ldn`,
+      [cleanNeId, cleanLdn]
+    );
+
+    const mapEdge = (r: Record<string, unknown>): MoRefEdge => ({
+      ne_id: toStringVal(r.ne_id),
+      src_table: toStringVal(r.src_table),
+      src_sheet: toStringVal(r.src_sheet),
+      src_ldn: toStringVal(r.src_ldn),
+      src_col: toStringVal(r.src_col),
+      raw_target: toStringVal(r.raw_target),
+      target_ldn: toStringVal(r.target_ldn),
+      target_mo_class: toStringVal(r.target_mo_class),
+      target_table: toNullableString(r.target_table),
+      target_sheet: toNullableString(r.target_sheet),
+      target_exists: toBool(r.target_exists),
+      target_class_loaded: toBool(r.target_class_loaded),
+    });
+
+    const outgoingRefs = (outReader.getRowObjectsJson() as Record<string, unknown>[]).map(mapEdge);
+    const incomingRefs = (inReader.getRowObjectsJson() as Record<string, unknown>[]).map(mapEdge);
+
+    if (!pickedNode) {
+      const parsed = parseLdn(cleanLdn);
+      return {
+        found: false,
+        neId: cleanNeId,
+        ldn: cleanLdn,
+        tableName: null,
+        sheetName: null,
+        mocPath: null,
+        platform: 'UNKNOWN',
+        row: null,
+        parentLdn: parsed.parentLdn || null,
+        outgoingRefs,
+        incomingRefs,
+      };
+    }
+
+    const tableName = toStringVal(pickedNode.table_name);
+    const entry = this.moCatalog.find((c) => c.tableName === tableName);
+    let row: Record<string, unknown> | null = null;
+    if (entry && entry.columns.includes('LDN')) {
+      const rReader = await conn.runAndReadAll(
+        `SELECT * FROM ${quoteIdent(tableName)} WHERE _ne_id = $1 AND "LDN" = $2 LIMIT 1`,
+        [cleanNeId, cleanLdn]
+      );
+      row = (rReader.getRowObjectsJson() as Record<string, unknown>[])[0] ?? null;
+    } else if (entry) {
+      const rReader = await conn.runAndReadAll(
+        `SELECT * FROM ${quoteIdent(tableName)} WHERE _ne_id = $1 LIMIT 1`,
+        [cleanNeId]
+      );
+      row = (rReader.getRowObjectsJson() as Record<string, unknown>[])[0] ?? null;
+    }
+
+    return {
+      found: true,
+      neId: cleanNeId,
+      ldn: cleanLdn,
+      tableName,
+      sheetName: toNullableString(pickedNode.sheet_name),
+      mocPath: toNullableString(pickedNode.moc_path),
+      platform: (toStringVal(pickedNode.platform, 'UNKNOWN') as PlatformKind) || 'UNKNOWN',
+      row,
+      parentLdn: toNullableString(pickedNode.parent_ldn),
+      outgoingRefs,
+      incomingRefs,
     };
   }
 

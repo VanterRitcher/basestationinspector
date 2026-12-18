@@ -1,6 +1,7 @@
 import type { WorkerRequestMessage, WorkerResponseMessage } from '@shared/ipc';
 import type {
   ConfirmedSourceMapping,
+  MoInstancesQuery,
   NeListQuery,
   PagedTableQuery,
 } from '@shared/types';
@@ -25,6 +26,10 @@ async function handleRequest(req: WorkerRequestMessage): Promise<unknown> {
       };
       return engine.executeBuild(sqlPath, mappings);
     }
+    case 'executeMoDiscovery': {
+      const { dataFilePaths } = req.payload as { dataFilePaths: string[] };
+      return engine.executeMoDiscovery(dataFilePaths);
+    }
     case 'queryDataset': {
       return engine.queryDataset(req.payload as PagedTableQuery);
     }
@@ -34,6 +39,20 @@ async function handleRequest(req: WorkerRequestMessage): Promise<unknown> {
     case 'queryNeTopology': {
       const { neId } = req.payload as { neId: string };
       return engine.queryNeTopology(neId);
+    }
+    case 'queryMoCatalog': {
+      return engine.queryMoCatalog();
+    }
+    case 'queryMoInstances': {
+      return engine.queryMoInstances(req.payload as MoInstancesQuery);
+    }
+    case 'inspectMoLdn': {
+      const { neId, ldn, preferredTable } = req.payload as {
+        neId: string;
+        ldn: string;
+        preferredTable?: string;
+      };
+      return engine.inspectMoLdn(neId, ldn, preferredTable);
     }
     case 'exportExcel': {
       const { datasetIds, outputPath } = req.payload as {

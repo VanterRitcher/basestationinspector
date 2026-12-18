@@ -5,6 +5,7 @@ import { useWorkspaceStore } from '@/stores/workspace';
 import WorkspaceTabBar from '@/components/layout/WorkspaceTabBar.vue';
 import WorkbenchView from '@/components/workbench/WorkbenchView.vue';
 import NeListView from '@/components/ne/NeListView.vue';
+import MoBrowserView from '@/components/mo/MoBrowserView.vue';
 import NeDetailView from '@/components/topology/NeDetailView.vue';
 import DeveloperView from '@/components/dev/DeveloperView.vue';
 
@@ -59,6 +60,10 @@ onBeforeUnmount(() => {
 
       <div v-show="workspace.activeTabId === 'ne-list'" class="h-full w-full">
         <NeListView />
+      </div>
+
+      <div v-show="workspace.activeTabId === 'mo-browser'" class="h-full w-full">
+        <MoBrowserView />
       </div>
 
       <template v-for="tab in workspace.tabs" :key="tab.id">

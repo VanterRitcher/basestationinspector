@@ -8,6 +8,11 @@ import type {
   ExampleBundleInfo,
   ExportDatasetRequest,
   ExportResult,
+  MoCatalogEntry,
+  MoInstancesQuery,
+  MoInstancesResult,
+  MoLdnInspectResult,
+  MoTreeSummaryNode,
   NeListQuery,
   NeListResult,
   NeTopologyPayload,
@@ -120,6 +125,15 @@ export function registerIpcHandlers(
   );
 
   ipcMain.handle(
+    IPC_CHANNELS.EXECUTE_MO_DISCOVERY,
+    async (_event, params: { dataFilePaths: string[] }): Promise<BuildSummary> => {
+      const summary = await workerManager.call<BuildSummary>('executeMoDiscovery', params);
+      workerManager.setSessionId(summary.sessionId);
+      return summary;
+    }
+  );
+
+  ipcMain.handle(
     IPC_CHANNELS.QUERY_DATASET,
     async (_event, query: PagedTableQuery): Promise<PagedTableResult> => {
       return workerManager.call<PagedTableResult>('queryDataset', query);
@@ -137,6 +151,32 @@ export function registerIpcHandlers(
     IPC_CHANNELS.QUERY_NE_TOPOLOGY,
     async (_event, neId: string): Promise<NeTopologyPayload> => {
       return workerManager.call<NeTopologyPayload>('queryNeTopology', { neId });
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_MO_CATALOG,
+    async (): Promise<{ catalog: MoCatalogEntry[]; tree: MoTreeSummaryNode[] }> => {
+      return workerManager.call<{ catalog: MoCatalogEntry[]; tree: MoTreeSummaryNode[] }>(
+        'queryMoCatalog'
+      );
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.QUERY_MO_INSTANCES,
+    async (_event, query: MoInstancesQuery): Promise<MoInstancesResult> => {
+      return workerManager.call<MoInstancesResult>('queryMoInstances', query);
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.INSPECT_MO_LDN,
+    async (
+      _event,
+      params: { neId: string; ldn: string; preferredTable?: string }
+    ): Promise<MoLdnInspectResult> => {
+      return workerManager.call<MoLdnInspectResult>('inspectMoLdn', params);
     }
   );
 

@@ -10,7 +10,7 @@ import { useTopologyStore } from './topology';
 
 export interface WorkspaceTab {
   id: string;
-  kind: 'workbench' | 'ne-list' | 'ne-detail' | 'developer';
+  kind: 'workbench' | 'ne-list' | 'mo-browser' | 'ne-detail' | 'developer';
   title: string;
   closable: boolean;
   neId?: string;
@@ -20,8 +20,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const tabs = ref<WorkspaceTab[]>([
     { id: 'workbench', kind: 'workbench', title: '数据导入与核查', closable: false },
     { id: 'ne-list', kind: 'ne-list', title: '网元列表', closable: false },
+    { id: 'mo-browser', kind: 'mo-browser', title: 'MO 树浏览', closable: false },
   ]);
   const activeTabId = ref<string>('workbench');
+  const moBrowserNeFilter = ref<string>('');
 
   const sqlPath = ref<string | null>(null);
   const dataFilePaths = ref<string[]>([]);
@@ -43,6 +45,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const toastMessage = ref<string | null>(null);
 
   const hasData = computed(() => buildSummary.value !== null);
+  const capabilities = computed(() => buildSummary.value?.capabilities ?? null);
   const totalCheckIssues = computed(() =>
     (buildSummary.value?.checks ?? []).reduce((sum, c) => sum + c.rowCount, 0)
   );
@@ -143,6 +146,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const topoStore = useTopologyStore();
       topoStore.clearAll();
       tabs.value = tabs.value.filter((t) => !t.closable);
+      moBrowserNeFilter.value = '';
       activeTabId.value = 'workbench';
 
       buildSummary.value = summary;
@@ -157,6 +161,45 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       isBusy.value = false;
       busyText.value = '';
     }
+  }
+
+  /**
+   * Stage 1 pure MO Tree Auto-Discovery Mode: builds MO tree & checks dangling LDN refs without requiring a .sql template.
+   */
+  async function runMoDiscovery() {
+    clearError();
+    if (dataFilePaths.value.length === 0) {
+      errorMessage.value = '请至少导入一个 CSV 或 Excel 网管导出数据文件';
+      return;
+    }
+
+    isBusy.value = true;
+    busyText.value = '正在扫描 index / MO 节点并自动构建引用图谱...';
+    try {
+      const summary = await window.bsiApi.executeMoDiscovery({
+        dataFilePaths: Array.from(dataFilePaths.value, String),
+      });
+      const topoStore = useTopologyStore();
+      topoStore.clearAll();
+      tabs.value = tabs.value.filter((t) => !t.closable);
+      moBrowserNeFilter.value = '';
+      buildSummary.value = summary;
+      activeTabId.value = 'mo-browser';
+      await refreshSessionStatus();
+      showToast(
+        `MO 树构建完成 (${summary.durationMs} ms) · 发现 ${summary.capabilities.discoveredMoCount} 个 MO 节点，${summary.neCount} 个网元`
+      );
+    } catch (err) {
+      errorMessage.value = err instanceof Error ? err.message : String(err);
+    } finally {
+      isBusy.value = false;
+      busyText.value = '';
+    }
+  }
+
+  function openMoBrowserForNe(neId: string) {
+    moBrowserNeFilter.value = neId;
+    activeTabId.value = 'mo-browser';
   }
 
   async function exportExcel(datasetIds?: string[]) {
@@ -200,6 +243,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       topoStore.clearAll();
 
       tabs.value = tabs.value.filter((t) => !t.closable);
+      moBrowserNeFilter.value = '';
       activeTabId.value = 'workbench';
       showToast('已清空数据并重置工作区');
     } catch (err) {
@@ -263,11 +307,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   return {
     tabs,
     activeTabId,
+    moBrowserNeFilter,
     sqlPath,
     dataFilePaths,
     preflightResult,
     preflightModalOpen,
     buildSummary,
+    capabilities,
     sessionStatus,
     isBusy,
     busyText,
@@ -284,6 +330,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     refreshSessionStatus,
     runPreflight,
     confirmAndBuild,
+    runMoDiscovery,
+    openMoBrowserForNe,
     exportExcel,
     resetWorkspace,
     openNeTab,

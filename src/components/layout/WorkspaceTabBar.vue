@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import {
   Database,
+  FolderTree,
   Layers,
   RadioTower,
   Terminal,
@@ -73,6 +74,7 @@ async function handleReset() {
         >
           <Database v-if="tab.kind === 'workbench'" class="h-3.5 w-3.5 shrink-0" />
           <Layers v-else-if="tab.kind === 'ne-list'" class="h-3.5 w-3.5 shrink-0" />
+          <FolderTree v-else-if="tab.kind === 'mo-browser'" class="h-3.5 w-3.5 shrink-0 text-teal-400" />
           <Terminal v-else-if="tab.kind === 'developer'" class="h-3.5 w-3.5 shrink-0 text-amber-400" />
           <RadioTower v-else class="h-3.5 w-3.5 shrink-0 text-emerald-400" />
           <span class="max-w-44 truncate">{{ tab.title }}</span>
@@ -82,6 +84,12 @@ async function handleReset() {
             class="ml-0.5 rounded bg-slate-700/80 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-300"
           >
             {{ workspace.buildSummary.neCount }}
+          </span>
+          <span
+            v-else-if="tab.kind === 'mo-browser' && workspace.capabilities?.hasMoTree"
+            class="ml-0.5 rounded bg-teal-500/20 px-1.5 py-0.5 text-[10px] tabular-nums text-teal-300"
+          >
+            {{ workspace.buildSummary?.moCatalog?.length ?? 0 }}
           </span>
 
           <span
