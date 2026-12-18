@@ -15,7 +15,8 @@
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test:engine": "tsx tests/engine.test.ts",
     "test:itbbu": "tsx tests/itbbu.test.ts",
-    "test:mo": "tsx tests/mo-discovery.test.ts"
+    "test:mo": "tsx tests/mo-discovery.test.ts",
+    "test:pack": "tsx tests/rule-pack.test.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.4",
@@ -25,6 +26,7 @@
     "@vue-flow/core": "^1.48.2",
     "exceljs": "^4.4.0",
     "iconv-lite": "^0.7.3",
+    "js-yaml": "^5.6.0",
     "lucide-vue-next": "^1.0.0",
     "papaparse": "^5.7.1",
     "pinia": "^3.0.3",
@@ -33,6 +35,7 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^22.15.0",
     "@types/papaparse": "^5.3.16",
     "@vitejs/plugin-vue": "^6.1.1",

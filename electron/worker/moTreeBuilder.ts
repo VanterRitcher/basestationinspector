@@ -1,6 +1,8 @@
 import type { DuckDBConnection } from '@duckdb/node-api';
 import type {
   MoCatalogEntry,
+  MoSchemaConfig,
+  MoSchemaNodeDecl,
   MoTreeSummaryNode,
   PlatformKind,
   ResultDatasetMeta,
@@ -363,8 +365,16 @@ export interface MoDiscoveryBuildOutput {
 export async function buildMoTreeInDuckDB(
   conn: DuckDBConnection,
   parsedSheets: ParsedSheetData[],
-  options: { buildFallbackNeList: boolean }
+  options: { buildFallbackNeList: boolean; customMoSchema?: MoSchemaConfig }
 ): Promise<MoDiscoveryBuildOutput> {
+  const customNodeMap = new Map<string, MoSchemaNodeDecl>();
+  if (options.customMoSchema?.nodes) {
+    for (const node of options.customMoSchema.nodes) {
+      const key = (node.moc.startsWith('/') ? node.moc : `/${node.moc}`).toLowerCase();
+      customNodeMap.set(key, node);
+    }
+  }
+
   const groups = groupParsedSheets(parsedSheets);
 
   await conn.run(`
@@ -467,7 +477,16 @@ export async function buildMoTreeInDuckDB(
       const headers = Array.from(headerSet);
       if (headers.length === 0) continue;
 
-      const refColumns = grp.tableRole === 'MO_NODE' ? detectLdnRefColumns(headers, batches) : [];
+      const autoRefColumns =
+        grp.tableRole === 'MO_NODE' ? detectLdnRefColumns(headers, batches) : [];
+      const customDecl = grp.mocPath ? customNodeMap.get(grp.mocPath.toLowerCase()) : undefined;
+      const refColSet = new Set<string>(autoRefColumns);
+      if (customDecl?.ref_cols) {
+        for (const rc of customDecl.ref_cols) {
+          if (headers.includes(rc)) refColSet.add(rc);
+        }
+      }
+      const refColumns = Array.from(refColSet);
 
       const colDefs = [
         ...headers.map((h) => `${quoteIdent(h)} VARCHAR`),
@@ -622,7 +641,8 @@ export async function buildMoTreeInDuckDB(
       const isAutoDiscovered =
         grp.tableRole === 'MO_NODE' &&
         Boolean(grp.mocPath) &&
-        !KNOWN_MOC_PATHS.has(grp.mocPath!.toLowerCase());
+        !KNOWN_MOC_PATHS.has(grp.mocPath!.toLowerCase()) &&
+        !customNodeMap.has(grp.mocPath!.toLowerCase());
 
       catalog.push({
         tableName: grp.tableName,
@@ -761,52 +781,34 @@ export async function buildMoTreeInDuckDB(
     ],
   };
 
-  if (options.buildFallbackNeList) {
-    await conn.run(`
-      CREATE OR REPLACE TABLE _mo_ne_seed (
-        ne_id VARCHAR,
-        subnet_id VARCHAR,
-        meid VARCHAR,
-        ne_name VARCHAR,
-        ne_type VARCHAR,
-        platform VARCHAR
-      );
-    `);
-    const neAppender = await conn.createAppender('_mo_ne_seed');
-    try {
-      for (const ne of neMap.values()) {
-        neAppender.appendVarchar(ne.neId);
-        neAppender.appendVarchar(ne.subnetId);
-        neAppender.appendVarchar(ne.meid);
-        neAppender.appendVarchar(ne.neName);
-        neAppender.appendVarchar(ne.neType);
-        neAppender.appendVarchar(ne.platform);
-        neAppender.endRow();
-      }
-      neAppender.flushSync();
-    } finally {
-      neAppender.closeSync();
+  await conn.run(`
+    CREATE OR REPLACE TABLE _mo_ne_seed (
+      ne_id VARCHAR,
+      subnet_id VARCHAR,
+      meid VARCHAR,
+      ne_name VARCHAR,
+      ne_type VARCHAR,
+      platform VARCHAR
+    );
+  `);
+  const neAppender = await conn.createAppender('_mo_ne_seed');
+  try {
+    for (const ne of neMap.values()) {
+      neAppender.appendVarchar(ne.neId);
+      neAppender.appendVarchar(ne.subnetId);
+      neAppender.appendVarchar(ne.meid);
+      neAppender.appendVarchar(ne.neName);
+      neAppender.appendVarchar(ne.neType);
+      neAppender.appendVarchar(ne.platform);
+      neAppender.endRow();
     }
+    neAppender.flushSync();
+  } finally {
+    neAppender.closeSync();
+  }
 
-    await conn.run(`
-      CREATE OR REPLACE TABLE v_ui_ne_list AS
-      SELECT
-        n.ne_id,
-        json_object(
-          '子网', n.subnet_id,
-          '网元ID', n.meid,
-          '网元名称', n.ne_name,
-          '网元类型', n.ne_type,
-          '制式平台', n.platform,
-          'MO实例数', (SELECT COUNT(*) FROM _mo_tree_nodes t WHERE t.ne_id = n.ne_id),
-          '悬空引用数', (
-            SELECT COUNT(*) FROM _mo_ref_edges e
-            WHERE e.ne_id = n.ne_id AND e.target_class_loaded AND NOT e.target_exists
-          )
-        ) AS ext_json
-      FROM _mo_ne_seed n
-      ORDER BY n.ne_id
-    `);
+  if (options.buildFallbackNeList) {
+    await createFallbackNeListFromMoSeed(conn);
   }
 
   const platformSet = new Set<PlatformKind>();
@@ -828,4 +830,26 @@ export async function buildMoTreeInDuckDB(
     danglingCheckMeta,
     neCount: neMap.size,
   };
+}
+
+export async function createFallbackNeListFromMoSeed(conn: DuckDBConnection): Promise<void> {
+  await conn.run(`
+    CREATE OR REPLACE TABLE v_ui_ne_list AS
+    SELECT
+      n.ne_id,
+      json_object(
+        '子网', n.subnet_id,
+        '网元ID', n.meid,
+        '网元名称', n.ne_name,
+        '网元类型', n.ne_type,
+        '制式平台', n.platform,
+        'MO实例数', (SELECT COUNT(*) FROM _mo_tree_nodes t WHERE t.ne_id = n.ne_id),
+        '悬空引用数', (
+          SELECT COUNT(*) FROM _mo_ref_edges e
+          WHERE e.ne_id = n.ne_id AND e.target_class_loaded AND NOT e.target_exists
+        )
+      ) AS ext_json
+    FROM _mo_ne_seed n
+    ORDER BY n.ne_id
+  `);
 }

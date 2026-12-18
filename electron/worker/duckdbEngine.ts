@@ -4,6 +4,7 @@ import type {
   AlertItem,
   BuildSummary,
   ColumnFilterSpec,
+  CompiledRuleSummary,
   ConfirmedSourceMapping,
   MoCatalogEntry,
   MoInstancesQuery,
@@ -11,6 +12,7 @@ import type {
   MoLdnInspectResult,
   MoRefEdge,
   MoTreeSummaryNode,
+  NeDetailPanelMeta,
   NeListQuery,
   NeListResult,
   NeTopologyPayload,
@@ -22,6 +24,7 @@ import type {
   ResultDatasetMeta,
   RfUnitType,
   SessionCapabilities,
+  SourceDirective,
   SuperRole,
   TraceItem,
   UiBoard,
@@ -30,6 +33,7 @@ import type {
   UiNeListRow,
   UiPool,
   UiRfUnit,
+  VizPanelMeta,
 } from '@shared/types';
 import { parseSqlTemplateFile } from './sqlParser';
 import {
@@ -38,7 +42,18 @@ import {
   scanFileToCandidates,
   type ParsedSheetData,
 } from './fileLoader';
-import { buildMoTreeInDuckDB, parseLdn } from './moTreeBuilder';
+import {
+  buildMoTreeInDuckDB,
+  createFallbackNeListFromMoSeed,
+  parseLdn,
+} from './moTreeBuilder';
+import { isRulePackPath, loadRulePack } from './rulePackLoader';
+import {
+  compileYamlRule,
+  compileYamlView,
+  type CompileContext,
+  type TableSchemaInfo,
+} from './ruleCompiler';
 
 function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
@@ -196,8 +211,6 @@ export class InMemoryDuckDBEngine {
   }
 
   public preflight(sqlPath: string, dataFilePaths: string[]): PreflightResult {
-    const parsed = parseSqlTemplateFile(sqlPath);
-
     this.cachedSheets.clear();
     const allParsedSheets: ParsedSheetData[] = [];
     for (const fp of dataFilePaths) {
@@ -208,12 +221,32 @@ export class InMemoryDuckDBEngine {
       }
     }
 
+    if (isRulePackPath(sqlPath)) {
+      const pack = loadRulePack(sqlPath);
+      const mappings = matchDirectivesToCandidates(pack.sources, allParsedSheets);
+      return {
+        template: {
+          templateName: `${pack.meta.name} (v${pack.meta.version})`,
+          templatePath: pack.meta.manifestPath,
+          templateKind: 'rule-pack',
+          rulePackMeta: pack.meta,
+          sources: pack.sources,
+          checksCount: pack.meta.ruleCount,
+          viewsCount: pack.meta.viewCount,
+        },
+        candidates: allParsedSheets.map((s) => s.candidate),
+        mappings,
+      };
+    }
+
+    const parsed = parseSqlTemplateFile(sqlPath);
     const mappings = matchDirectivesToCandidates(parsed.sources, allParsedSheets);
 
     return {
       template: {
         templateName: parsed.templateName,
         templatePath: parsed.templatePath,
+        templateKind: 'sql',
         sources: parsed.sources,
         checksCount: parsed.checks.length,
         viewsCount: parsed.views.length,
@@ -223,43 +256,11 @@ export class InMemoryDuckDBEngine {
     };
   }
 
-  private async tableExists(name: string): Promise<boolean> {
-    const conn = this.getConnection();
-    const reader = await conn.runAndReadAll(
-      `SELECT 1 FROM duckdb_tables() WHERE table_name = $1
-       UNION ALL
-       SELECT 1 FROM duckdb_views() WHERE view_name = $1
-       LIMIT 1`,
-      [name]
-    );
-    return reader.getRowsJson().length > 0;
-  }
-
-  public async executeBuild(
-    sqlPath: string,
+  private async loadSourceDirectives(
+    conn: DuckDBConnection,
+    sources: SourceDirective[],
     confirmedMappings: ConfirmedSourceMapping[]
-  ): Promise<BuildSummary> {
-    const startMs = Date.now();
-    const parsed = parseSqlTemplateFile(sqlPath);
-
-    // Close previous in-memory DuckDB instance before creating a brand-new `:memory:` session
-    try {
-      this.conn?.closeSync();
-    } catch {
-      // ignore
-    }
-    try {
-      this.instance?.closeSync();
-    } catch {
-      // ignore
-    }
-    this.datasets.clear();
-
-    // STRICT ZERO PERSISTENCE: Pure :memory: DuckDB instance only!
-    this.instance = await DuckDBInstance.create(':memory:');
-    this.conn = await this.instance.connect();
-    this.sessionId = crypto.randomUUID();
-
+  ): Promise<BuildSummary['loadedTables']> {
     const mappingByTable = new Map<string, ConfirmedSourceMapping>();
     for (const m of confirmedMappings) {
       mappingByTable.set(m.table, m);
@@ -267,8 +268,7 @@ export class InMemoryDuckDBEngine {
 
     const loadedTables: BuildSummary['loadedTables'] = [];
 
-    // 1. Load raw source tables (with automatic `_source_file` and `_row_num` trace columns)
-    for (const directive of parsed.sources) {
+    for (const directive of sources) {
       const mapping = mappingByTable.get(directive.table);
       const candidateIds =
         mapping?.candidateIds && mapping.candidateIds.length > 0
@@ -294,8 +294,8 @@ export class InMemoryDuckDBEngine {
           `${quoteIdent('_source_file')} VARCHAR`,
           `${quoteIdent('_row_num')} INTEGER`,
         ];
-        await this.conn.run(
-          `CREATE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
+        await conn.run(
+          `CREATE OR REPLACE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
         );
         loadedTables.push({
           table: directive.table,
@@ -306,7 +306,6 @@ export class InMemoryDuckDBEngine {
         continue;
       }
 
-      // Extract rows from one or multiple matched sheets (supports multi-file same-sheet merge)
       const extractedBatches = candidateIds.map((cid, idx) => {
         let sheetData = this.cachedSheets.get(cid);
         if (!sheetData) {
@@ -327,7 +326,6 @@ export class InMemoryDuckDBEngine {
         return extractRowsFromSheet(sheetData, headerRowIndex);
       });
 
-      // Union columns cleanly across all merged sheets + fallbackCols so optional columns never fail SQL
       const unifiedHeaderSet = new Set<string>();
       for (const batch of extractedBatches) {
         for (const h of batch.headers) unifiedHeaderSet.add(h);
@@ -348,13 +346,12 @@ export class InMemoryDuckDBEngine {
         `${quoteIdent('_row_num')} INTEGER`,
       ];
 
-      await this.conn.run(
-        `CREATE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
+      await conn.run(
+        `CREATE OR REPLACE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
       );
 
-      // High-speed bulk ingestion via DuckDBAppender across all merged sheets
       let totalRowsLoaded = 0;
-      const appender = await this.conn.createAppender(directive.table);
+      const appender = await conn.createAppender(directive.table);
       try {
         for (const batch of extractedBatches) {
           const idxByCol = new Map<string, number>();
@@ -388,6 +385,96 @@ export class InMemoryDuckDBEngine {
         isFallbackEmpty: false,
       });
     }
+
+    return loadedTables;
+  }
+
+  private async buildCompileContext(conn: DuckDBConnection): Promise<CompileContext> {
+    const tablesByName = new Map<string, TableSchemaInfo>();
+    const catalogByTable = new Map<string, MoCatalogEntry>();
+    for (const entry of this.moCatalog) {
+      catalogByTable.set(entry.tableName, entry);
+    }
+
+    const reader = await conn.runAndReadAll(`
+      SELECT table_name, column_name
+      FROM duckdb_columns()
+      WHERE schema_name = 'main'
+      ORDER BY table_name, column_index
+    `);
+    const colRows = reader.getRowObjectsJson() as Record<string, unknown>[];
+    for (const r of colRows) {
+      const tName = toStringVal(r.table_name);
+      const cName = toStringVal(r.column_name);
+      if (!tName || !cName) continue;
+      let info = tablesByName.get(tName);
+      if (!info) {
+        const cat = catalogByTable.get(tName);
+        info = {
+          tableName: tName,
+          columns: [],
+          platform: cat?.platform,
+          mocPath: cat?.mocPath ?? null,
+          sheetName: cat?.sheetName,
+        };
+        tablesByName.set(tName, info);
+      }
+      info.columns.push(cName);
+    }
+
+    return {
+      tablesByName,
+      moCatalog: this.moCatalog,
+    };
+  }
+
+  private async tableExists(name: string): Promise<boolean> {
+    const conn = this.getConnection();
+    const reader = await conn.runAndReadAll(
+      `SELECT 1 FROM duckdb_tables() WHERE table_name = $1
+       UNION ALL
+       SELECT 1 FROM duckdb_views() WHERE view_name = $1
+       LIMIT 1`,
+      [name]
+    );
+    return reader.getRowsJson().length > 0;
+  }
+
+  public async executeBuild(
+    sqlPath: string,
+    confirmedMappings: ConfirmedSourceMapping[]
+  ): Promise<BuildSummary> {
+    if (isRulePackPath(sqlPath)) {
+      return this.executeRulePack(sqlPath, confirmedMappings);
+    }
+
+    const startMs = Date.now();
+    const parsed = parseSqlTemplateFile(sqlPath);
+
+    // Close previous in-memory DuckDB instance before creating a brand-new `:memory:` session
+    try {
+      this.conn?.closeSync();
+    } catch {
+      // ignore
+    }
+    try {
+      this.instance?.closeSync();
+    } catch {
+      // ignore
+    }
+    this.datasets.clear();
+
+    // STRICT ZERO PERSISTENCE: Pure :memory: DuckDB instance only!
+    this.instance = await DuckDBInstance.create(':memory:');
+    this.conn = await this.instance.connect();
+    this.sessionId = crypto.randomUUID();
+
+    // 1. Load raw source tables (with automatic `_source_file` and `_row_num` trace columns)
+    const loadedTables = await this.loadSourceDirectives(
+      this.conn,
+      parsed.sources,
+      confirmedMappings
+    );
 
     // 2. Execute SQL statements in order, materializing @check and @view outputs
     const checks: ResultDatasetMeta[] = [];
@@ -496,6 +583,322 @@ export class InMemoryDuckDBEngine {
   }
 
   /**
+   * Stage 2 YAML + SQL Rule Pack Engine execution:
+   * 1. Ingests all Excel/CSV sheets into MO Tree (`_mo_catalog`, `_mo_tree_nodes`, `_mo_ref_edges`)
+   *    honoring `mo_schema.yaml` custom MO declarations.
+   * 2. Binds any explicit `manifest.yaml` `sources` aliases (with optional fallback empty tables).
+   * 3. Executes ordered `queries/*.sql` scripts (DDL/DML, `@check`, `@view`).
+   * 4. Compiles & runs declarative `rules.yaml` rules (gracefully skipping missing MOs).
+   * 5. Compiles & runs `views.yaml` views + `viz_panels` / `ne_panels`.
+   * 6. Auto-attaches fallback `v_ui_ne_list` if SQL didn't create one, and optional dangling check.
+   */
+  public async executeRulePack(
+    packPath: string,
+    confirmedMappings?: ConfirmedSourceMapping[],
+    dataFilePaths?: string[]
+  ): Promise<BuildSummary> {
+    const startMs = Date.now();
+    const pack = loadRulePack(packPath);
+
+    if (dataFilePaths && dataFilePaths.length > 0) {
+      this.cachedSheets.clear();
+      for (const fp of dataFilePaths) {
+        const sheets = scanFileToCandidates(fp);
+        for (const item of sheets) {
+          this.cachedSheets.set(item.candidate.id, item);
+        }
+      }
+    }
+
+    if (this.cachedSheets.size === 0) {
+      throw new Error('请至少导入一个网管导出 Excel / CSV 数据文件');
+    }
+
+    const allParsedSheets = Array.from(this.cachedSheets.values());
+
+    let effectiveMappings = confirmedMappings;
+    if (!effectiveMappings && pack.sources.length > 0) {
+      const autoMatched = matchDirectivesToCandidates(pack.sources, allParsedSheets);
+      effectiveMappings = autoMatched.map((m) => ({
+        table: m.directive.table,
+        candidateId: m.matchedCandidateId,
+        candidateIds: m.matchedCandidateIds,
+        headerRowIndex: m.headerRowIndex,
+      }));
+    }
+
+    try {
+      this.conn?.closeSync();
+    } catch {
+      // ignore
+    }
+    try {
+      this.instance?.closeSync();
+    } catch {
+      // ignore
+    }
+    this.datasets.clear();
+    this.moCatalog = [];
+    this.moTreeSummary = [];
+
+    this.instance = await DuckDBInstance.create(':memory:');
+    this.conn = await this.instance.connect();
+    this.sessionId = crypto.randomUUID();
+
+    // 1. Build MO tree & catalog first so all native MO/DICT/EXT tables are available to SQL & YAML
+    const moOut = await buildMoTreeInDuckDB(this.conn, allParsedSheets, {
+      buildFallbackNeList: false,
+      customMoSchema: pack.moSchema,
+    });
+    this.moCatalog = moOut.catalog;
+    this.moTreeSummary = moOut.tree;
+
+    // 2. Materialize explicit manifest.sources aliases (if any)
+    const aliasLoadedTables =
+      pack.sources.length > 0
+        ? await this.loadSourceDirectives(this.conn, pack.sources, effectiveMappings ?? [])
+        : [];
+
+    // Combine loaded table list (aliases first, then non-duplicate MO tables)
+    const seenLoadedNames = new Set(aliasLoadedTables.map((t) => t.table));
+    const loadedTables: BuildSummary['loadedTables'] = [
+      ...aliasLoadedTables,
+      ...moOut.loadedTables.filter((t) => !seenLoadedNames.has(t.table)),
+    ];
+
+    const checks: ResultDatasetMeta[] = [];
+    const views: ResultDatasetMeta[] = [];
+    const warnings: string[] = [];
+    const compiledRules: CompiledRuleSummary[] = [];
+
+    // 3. Execute ordered queries/*.sql scripts
+    for (const q of pack.queries) {
+      for (const stmt of q.statements) {
+        if (stmt.kind === 'DDL_DML') {
+          try {
+            await this.conn.run(stmt.sql);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `执行规则包脚本 "${q.templateName}" 语句 #${stmt.index + 1} 失败:\n${msg}\n--- SQL 片段 ---\n${stmt.sql.slice(0, 360)}`
+            );
+          }
+        } else if (stmt.kind === 'CHECK' && stmt.check) {
+          const tableName = `__chk_${stmt.check.id}`;
+          try {
+            await this.conn.run(
+              `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS (${stmt.sql})`
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `执行规则包脚本 "${q.templateName}" @check(${stmt.check.id}) 失败:\n${msg}`
+            );
+          }
+          const meta = await this.inspectMaterializedDataset(
+            stmt.check.id,
+            'check',
+            stmt.check.title,
+            stmt.check.exportSheet || stmt.check.title,
+            tableName,
+            stmt.check.level
+          );
+          checks.push(meta);
+          this.datasets.set(meta.id, meta);
+        } else if (stmt.kind === 'VIEW' && stmt.view) {
+          const tableName = `__view_${stmt.view.id}`;
+          try {
+            await this.conn.run(
+              `CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS (${stmt.sql})`
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            throw new Error(
+              `执行规则包脚本 "${q.templateName}" @view(${stmt.view.id}) 失败:\n${msg}`
+            );
+          }
+          const meta = await this.inspectMaterializedDataset(
+            stmt.view.id,
+            'view',
+            stmt.view.title,
+            stmt.view.exportSheet || stmt.view.title,
+            tableName
+          );
+          views.push(meta);
+          this.datasets.set(meta.id, meta);
+        }
+      }
+    }
+
+    // 4. Refresh compile context from DuckDB (covers MO tables, source aliases, AND query-created tables/views!)
+    const compileCtx = await this.buildCompileContext(this.conn);
+
+    // 5. Compile & execute declarative YAML rules (with graceful skip on missing MOs)
+    for (const rule of pack.rules) {
+      const severity = rule.severity ?? 'WARN';
+      const outcome = compileYamlRule(rule, compileCtx);
+      if (!outcome.ok || !outcome.sql) {
+        const reason = outcome.skipReason || '目标表未导入';
+        compiledRules.push({
+          id: rule.id,
+          title: rule.title,
+          type: rule.type,
+          severity,
+          status: 'SKIPPED',
+          rowCount: 0,
+          skipReason: reason,
+        });
+        warnings.push(`已跳过规则「${rule.title}」(${rule.id})：${reason}`);
+        continue;
+      }
+
+      const tableName = `__chk_${rule.id}`;
+      try {
+        await this.conn.run(`CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS (${outcome.sql})`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(
+          `执行 YAML 规则 "${rule.id}" (${rule.title}) 失败:\n${msg}\n--- 编译后 SQL ---\n${outcome.sql.slice(0, 420)}`
+        );
+      }
+
+      const meta = await this.inspectMaterializedDataset(
+        rule.id,
+        'check',
+        rule.title,
+        rule.export_sheet || rule.title,
+        tableName,
+        severity
+      );
+      checks.push(meta);
+      this.datasets.set(meta.id, meta);
+      compiledRules.push({
+        id: rule.id,
+        title: rule.title,
+        type: rule.type,
+        severity,
+        status: 'EXECUTED',
+        targetTable: outcome.targetTable,
+        rowCount: meta.rowCount,
+        compiledSql: outcome.sql,
+      });
+    }
+
+    // 6. Auto-attach built-in dangling LDN reference check unless disabled in manifest.yaml
+    if (
+      pack.meta.autoDanglingCheck &&
+      moOut.danglingCheckMeta &&
+      !this.datasets.has(moOut.danglingCheckMeta.id)
+    ) {
+      checks.push(moOut.danglingCheckMeta);
+      this.datasets.set(moOut.danglingCheckMeta.id, moOut.danglingCheckMeta);
+    }
+
+    // 7. Compile & materialize declarative views from views.yaml
+    for (const viewSpec of pack.viewsConfig.views) {
+      const outcome = compileYamlView(viewSpec, compileCtx);
+      if (!outcome.ok || !outcome.sql) {
+        warnings.push(
+          `已跳过视图「${viewSpec.title}」(${viewSpec.id})：${outcome.skipReason || '目标表未导入'}`
+        );
+        continue;
+      }
+
+      const tableName = `__view_${viewSpec.id}`;
+      try {
+        await this.conn.run(`CREATE OR REPLACE TABLE ${quoteIdent(tableName)} AS (${outcome.sql})`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new Error(`执行 YAML 视图 "${viewSpec.id}" (${viewSpec.title}) 失败:\n${msg}`);
+      }
+
+      const meta = await this.inspectMaterializedDataset(
+        viewSpec.id,
+        'view',
+        viewSpec.title,
+        viewSpec.export_sheet || viewSpec.title,
+        tableName
+      );
+      views.push(meta);
+      this.datasets.set(meta.id, meta);
+    }
+
+    // 8. Resolve declarative viz_panels & ne_panels from views.yaml
+    const vizPanels: VizPanelMeta[] = [];
+    for (const vp of pack.viewsConfig.viz_panels) {
+      const ds = this.datasets.get(vp.source_view);
+      const resolvedTable = ds?.tableName ?? vp.source_view;
+      if (await this.tableExists(resolvedTable)) {
+        const cntReader = await this.conn.runAndReadAll(
+          `SELECT COUNT(*) AS cnt FROM ${quoteIdent(resolvedTable)}`
+        );
+        const rowCount = toNumber(cntReader.getRowObjectsJson()[0]?.cnt, 0);
+        vizPanels.push({
+          id: vp.id,
+          title: vp.title,
+          vizType: vp.viz_type,
+          chartKind: vp.chart_kind,
+          tableName: resolvedTable,
+          config: vp.config ?? {},
+          rowCount,
+        });
+      }
+    }
+
+    const nePanels: NeDetailPanelMeta[] = [];
+    for (const np of pack.viewsConfig.ne_panels) {
+      const ds = this.datasets.get(np.source_view);
+      const resolvedTable = ds?.tableName ?? np.source_view;
+      if (await this.tableExists(resolvedTable)) {
+        nePanels.push({
+          id: np.id,
+          title: np.title,
+          panelType: np.panel_type,
+          tableName: resolvedTable,
+        });
+      }
+    }
+
+    // 9. Guarantee v_ui_ne_list exists via fallback MO seed if SQL didn't create a custom one
+    if (!(await this.tableExists('v_ui_ne_list')) && moOut.neCount > 0) {
+      await createFallbackNeListFromMoSeed(this.conn);
+    }
+
+    const capabilities = await this.detectSessionCapabilities(
+      'rule-pack',
+      moOut.activePlatforms,
+      moOut.discoveredMoCount,
+      moOut.danglingRefCount,
+      vizPanels,
+      nePanels
+    );
+    this.currentCapabilities = capabilities;
+
+    let neCount = moOut.neCount;
+    if (capabilities.hasNeList) {
+      const reader = await this.conn.runAndReadAll('SELECT COUNT(*) AS cnt FROM v_ui_ne_list');
+      neCount = toNumber(reader.getRowObjectsJson()[0]?.cnt, 0);
+    }
+
+    return {
+      sessionId: this.sessionId,
+      templateName: `${pack.meta.name} (v${pack.meta.version})`,
+      executedAt: new Date().toISOString(),
+      durationMs: Date.now() - startMs,
+      loadedTables,
+      checks,
+      views,
+      neCount,
+      warnings,
+      capabilities,
+      moCatalog: this.moCatalog,
+      moTreeSummary: this.moTreeSummary,
+      rulePackMeta: pack.meta,
+      compiledRules,
+    };
+  }
+
+  /**
    * Stage 1 pure MO Tree Auto-Discovery Mode (zero SQL template required).
    * Scans all imported Excel/CSV files, parses `index` sheets for MOC routing,
    * auto-discovers unknown MO nodes & LDN references, and checks dangling references.
@@ -600,7 +1003,9 @@ export class InMemoryDuckDBEngine {
     mode: SessionCapabilities['mode'],
     activePlatforms: PlatformKind[],
     discoveredMoCount: number,
-    danglingRefCount: number
+    danglingRefCount: number,
+    vizPanels: VizPanelMeta[] = [],
+    nePanels: NeDetailPanelMeta[] = []
   ): Promise<SessionCapabilities> {
     const [hasNeList, hasBoards, hasRfUnits, hasFibers, hasCells] = await Promise.all([
       this.tableExists('v_ui_ne_list'),
@@ -619,8 +1024,8 @@ export class InMemoryDuckDBEngine {
       hasMoTree: this.moCatalog.length > 0,
       discoveredMoCount,
       danglingRefCount,
-      vizPanels: [],
-      nePanels: [],
+      vizPanels,
+      nePanels,
     };
   }
 

@@ -88,6 +88,8 @@ export interface PreflightResult {
   template: {
     templateName: string;
     templatePath: string;
+    templateKind?: 'sql' | 'rule-pack';
+    rulePackMeta?: RulePackMeta;
     sources: SourceDirective[];
     checksCount: number;
     viewsCount: number;
@@ -228,6 +230,155 @@ export interface SessionCapabilities {
   nePanels: NeDetailPanelMeta[];
 }
 
+// --- Stage 2: YAML + SQL Rule Pack Engine ---
+
+export interface RulePackMeta {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  platforms: PlatformKind[];
+  packDir: string;
+  manifestPath: string;
+  ruleCount: number;
+  queryCount: number;
+  viewCount: number;
+  autoDanglingCheck: boolean;
+}
+
+export interface MoSchemaNodeDecl {
+  moc: string;
+  platform?: PlatformKind;
+  label?: string;
+  key_cols?: string[];
+  ref_cols?: string[];
+  table_role?: TableRoleKind;
+}
+
+export interface MoSchemaConfig {
+  nodes: MoSchemaNodeDecl[];
+}
+
+export type YamlRuleType =
+  | 'field_check'
+  | 'range'
+  | 'threshold'
+  | 'enum'
+  | 'not_empty'
+  | 'regex'
+  | 'unique'
+  | 'expr'
+  | 'cross_field'
+  | 'ref_integrity'
+  | 'cross_table_compare'
+  | 'group_threshold';
+
+export interface YamlRuleAssert {
+  gte?: number;
+  lte?: number;
+  gt?: number;
+  lt?: number;
+  eq?: string | number;
+  ne?: string | number;
+  in?: Array<string | number>;
+  not_in?: Array<string | number>;
+  not_empty?: boolean;
+  regex?: string;
+  not_regex?: string;
+}
+
+export interface YamlRuleSpec {
+  id: string;
+  title: string;
+  severity?: CheckLevel;
+  export_sheet?: string;
+  enabled?: boolean;
+  type: YamlRuleType;
+  table?: string;
+  moc?: string;
+  platform?: PlatformKind;
+  when?: string;
+  select_cols?: string[];
+  message?: string;
+  // field_check / range / threshold / enum / not_empty / regex
+  field?: string;
+  assert?: YamlRuleAssert;
+  // unique
+  fields?: string[];
+  per_ne?: boolean;
+  // expr / cross_field
+  fail_where?: string;
+  assert_expr?: string;
+  // ref_integrity
+  ref_field?: string;
+  target_table?: string;
+  target_moc?: string;
+  target_platform?: PlatformKind;
+  target_key_col?: string;
+  split_sep?: string;
+  strip_port?: boolean;
+  // cross_table_compare
+  join_table?: string;
+  join_moc?: string;
+  join_platform?: PlatformKind;
+  join_on?: Array<string | { left: string; right: string }>;
+  left_field?: string;
+  right_field?: string;
+  compare_op?: '=' | '!=' | '>' | '>=' | '<' | '<=';
+  // group_threshold
+  group_by?: string[];
+  agg?: 'count' | 'sum' | 'avg' | 'max' | 'min';
+  agg_field?: string;
+}
+
+export interface YamlViewSpec {
+  id: string;
+  title: string;
+  export_sheet?: string;
+  table?: string;
+  moc?: string;
+  platform?: PlatformKind;
+  columns?: Array<string | { expr: string; as: string }>;
+  where?: string;
+  group_by?: string[];
+  order_by?: string;
+  sql?: string;
+}
+
+export interface YamlVizPanelSpec {
+  id: string;
+  title: string;
+  viz_type: 'chart' | 'graph' | 'matrix';
+  chart_kind?: 'bar' | 'line' | 'pie' | 'histogram';
+  source_view: string;
+  config?: Record<string, string>;
+}
+
+export interface YamlNePanelSpec {
+  id: string;
+  title: string;
+  panel_type: 'table' | 'kv';
+  source_view: string;
+}
+
+export interface YamlViewsConfig {
+  views: YamlViewSpec[];
+  viz_panels: YamlVizPanelSpec[];
+  ne_panels: YamlNePanelSpec[];
+}
+
+export interface CompiledRuleSummary {
+  id: string;
+  title: string;
+  type: YamlRuleType;
+  severity: CheckLevel;
+  status: 'EXECUTED' | 'SKIPPED';
+  targetTable?: string;
+  rowCount: number;
+  skipReason?: string;
+  compiledSql?: string;
+}
+
 export interface BuildSummary {
   sessionId: string;
   templateName: string;
@@ -246,6 +397,8 @@ export interface BuildSummary {
   capabilities: SessionCapabilities;
   moCatalog?: MoCatalogEntry[];
   moTreeSummary?: MoTreeSummaryNode[];
+  rulePackMeta?: RulePackMeta;
+  compiledRules?: CompiledRuleSummary[];
 }
 
 export interface ColumnFilterSpec {

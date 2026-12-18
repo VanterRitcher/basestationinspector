@@ -46,6 +46,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   const hasData = computed(() => buildSummary.value !== null);
   const capabilities = computed(() => buildSummary.value?.capabilities ?? null);
+  const isRulePackSelected = computed(() => {
+    if (!sqlPath.value) return false;
+    const lower = sqlPath.value.toLowerCase();
+    return lower.endsWith('.yaml') || lower.endsWith('.yml') || !lower.endsWith('.sql');
+  });
   const totalCheckIssues = computed(() =>
     (buildSummary.value?.checks ?? []).reduce((sum, c) => sum + c.rowCount, 0)
   );
@@ -97,7 +102,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function runPreflight() {
     clearError();
     if (!sqlPath.value) {
-      errorMessage.value = '请先导入一个 .sql 场景核查模板文件';
+      errorMessage.value = '请先导入一个 .sql 模板或 YAML 规则包';
       return;
     }
     if (dataFilePaths.value.length === 0) {
@@ -113,8 +118,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         dataFilePaths: [...dataFilePaths.value],
       });
       preflightResult.value = result;
-      preflightModalOpen.value = true;
       await refreshSessionStatus();
+      // Pure MO-driven Rule Pack with no explicit source aliases: build immediately without modal
+      if (result.template.templateKind === 'rule-pack' && result.mappings.length === 0) {
+        isBusy.value = false;
+        busyText.value = '';
+        await confirmAndBuild([]);
+        return;
+      }
+      preflightModalOpen.value = true;
     } catch (err) {
       errorMessage.value = err instanceof Error ? err.message : String(err);
     } finally {
@@ -320,6 +332,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     errorMessage,
     toastMessage,
     hasData,
+    isRulePackSelected,
     totalCheckIssues,
     errorCheckCount,
     showToast,

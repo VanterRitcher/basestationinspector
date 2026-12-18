@@ -61,12 +61,24 @@ export function registerIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.PICK_SQL_FILE, async (): Promise<string | null> => {
     const win = getMainWindow();
     const options: Electron.OpenDialogOptions = {
-      title: '选择场景 SQL 核查模板文件',
+      title: '选择场景 .sql 模板或规则包 manifest.yaml',
       properties: ['openFile'],
       filters: [
-        { name: 'SQL 模板文件', extensions: ['sql'] },
+        { name: 'SQL 模板 / 规则包配置', extensions: ['sql', 'yaml', 'yml'] },
         { name: '所有文件', extensions: ['*'] },
       ],
+    };
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
+  });
+
+  ipcMain.handle(IPC_CHANNELS.PICK_RULE_PACK, async (): Promise<string | null> => {
+    const win = getMainWindow();
+    const options: Electron.OpenDialogOptions = {
+      title: '选择 YAML + SQL 规则包目录（含 manifest.yaml）',
+      properties: ['openDirectory'],
     };
     const res = win
       ? await dialog.showOpenDialog(win, options)

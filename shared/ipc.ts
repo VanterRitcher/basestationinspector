@@ -21,6 +21,7 @@ import type {
 export const IPC_CHANNELS = {
   PICK_DATA_FILES: 'bsi:pick-data-files',
   PICK_SQL_FILE: 'bsi:pick-sql-file',
+  PICK_RULE_PACK: 'bsi:pick-rule-pack',
   GET_EXAMPLE_BUNDLE: 'bsi:get-example-bundle',
   PREFLIGHT: 'bsi:preflight',
   EXECUTE_BUILD: 'bsi:execute-build',
@@ -66,6 +67,7 @@ export interface BsiRendererApi {
   getPathForFile(file: File): string;
   pickDataFiles(): Promise<string[]>;
   pickSqlFile(): Promise<string | null>;
+  pickRulePack(): Promise<string | null>;
   getExampleBundle(bundleId?: 'itbbu' | 'legacy'): Promise<ExampleBundleInfo>;
   preflight(params: { sqlPath: string; dataFilePaths: string[] }): Promise<PreflightResult>;
   executeBuild(params: {

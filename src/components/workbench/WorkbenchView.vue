@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FolderOpen,
   FolderTree,
+  Package,
   Play,
   Table2,
   UploadCloud,
@@ -51,6 +52,10 @@ watch(
 
 async function handleOpenNeFromResult(payload: { neId: string; row: Record<string, unknown> }) {
   const { neId, row } = payload;
+  if (!workspace.capabilities?.hasTopology) {
+    workspace.openMoBrowserForNe(neId);
+    return;
+  }
   const neName =
     typeof row['网元名称'] === 'string' && row['网元名称'].trim()
       ? row['网元名称'].trim()
@@ -103,6 +108,11 @@ async function handlePickSql() {
   if (picked) workspace.setSqlPath(picked);
 }
 
+async function handlePickRulePack() {
+  const picked = await window.bsiApi.pickRulePack();
+  if (picked) workspace.setSqlPath(picked);
+}
+
 async function handlePickDataFiles() {
   const picked = await window.bsiApi.pickDataFiles();
   if (picked.length > 0) workspace.addDataFiles(picked);
@@ -118,10 +128,14 @@ function handleDrop(event: DragEvent) {
     const f = files[i];
     const fullPath = window.bsiApi.getPathForFile(f);
     if (!fullPath) continue;
-    if (fullPath.toLowerCase().endsWith('.sql')) {
+    const lower = fullPath.toLowerCase();
+    if (lower.endsWith('.sql') || lower.endsWith('.yaml') || lower.endsWith('.yml')) {
       workspace.setSqlPath(fullPath);
-    } else if (/\.(csv|xlsx|xls)$/i.test(fullPath)) {
+    } else if (/\.(csv|xlsx|xls)$/i.test(lower)) {
       dataPaths.push(fullPath);
+    } else if (!/\.[a-z0-9]{1,5}$/i.test(lower)) {
+      // Dropped directory (Rule Pack folder)
+      workspace.setSqlPath(fullPath);
     }
   }
   if (dataPaths.length > 0) {
@@ -151,6 +165,15 @@ function handleDrop(event: DragEvent) {
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
+            @click="handlePickRulePack"
+          >
+            <Package class="h-3.5 w-3.5 text-indigo-400" />
+            <span>选择规则包</span>
+          </button>
+
           <button
             type="button"
             class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
@@ -203,19 +226,37 @@ function handleDrop(event: DragEvent) {
 
       <!-- Staged Files Strip -->
       <div class="grid grid-cols-1 gap-3 px-4 py-2.5 lg:grid-cols-12">
-        <!-- SQL Template Slot -->
+        <!-- Template / Rule Pack Slot -->
         <div class="lg:col-span-4 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <FileCode2 class="h-4 w-4 shrink-0 text-sky-400" />
+          <Package
+            v-if="workspace.isRulePackSelected"
+            class="h-4 w-4 shrink-0 text-indigo-400"
+          />
+          <FileCode2 v-else class="h-4 w-4 shrink-0 text-sky-400" />
           <div class="min-w-0 flex-1">
-            <div class="text-[10px] uppercase tracking-wider text-slate-500">SQL 场景核查模板</div>
+            <div class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500">
+              <span>核查模板 / 规则包</span>
+              <span
+                v-if="workspace.sqlPath"
+                class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                :class="
+                  workspace.isRulePackSelected
+                    ? 'bg-indigo-500/20 text-indigo-300'
+                    : 'bg-sky-500/20 text-sky-300'
+                "
+              >
+                {{ workspace.isRulePackSelected ? 'YAML规则包' : 'SQL' }}
+              </span>
+            </div>
             <div
               v-if="workspace.sqlPath"
-              class="truncate text-xs font-medium text-sky-300"
+              class="truncate text-xs font-medium"
+              :class="workspace.isRulePackSelected ? 'text-indigo-300' : 'text-sky-300'"
               :title="workspace.sqlPath"
             >
               {{ basename(workspace.sqlPath) }}
             </div>
-            <div v-else class="text-xs text-slate-500">尚未选择 .sql 模板</div>
+            <div v-else class="text-xs text-slate-500">尚未选择规则包或 .sql 模板</div>
           </div>
           <button
             v-if="workspace.sqlPath"
@@ -409,7 +450,7 @@ function handleDrop(event: DragEvent) {
         <UploadCloud class="h-6 w-6" />
       </div>
       <div class="mt-3 text-sm font-medium text-slate-300">
-        拖入数据文件（CSV / Excel）与 .sql 模板至上方导入区
+        拖入数据文件（CSV / Excel）与规则包 / .sql 模板至上方导入区
       </div>
     </div>
 

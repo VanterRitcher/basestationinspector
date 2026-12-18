@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { Code2, Cpu, Database, Terminal, Wrench } from 'lucide-vue-next';
+import { computed, ref } from 'vue';
+import { Code2, Cpu, Database, FileCode2, Terminal, Wrench } from 'lucide-vue-next';
 import { useWorkspaceStore } from '@/stores/workspace';
 
 const workspace = useWorkspaceStore();
@@ -9,6 +9,8 @@ const loadedTables = computed(() => workspace.buildSummary?.loadedTables ?? []);
 const checks = computed(() => workspace.buildSummary?.checks ?? []);
 const views = computed(() => workspace.buildSummary?.views ?? []);
 const caps = computed(() => workspace.capabilities);
+const compiledRules = computed(() => workspace.buildSummary?.compiledRules ?? []);
+const expandedRuleId = ref<string | null>(null);
 </script>
 
 <template>
@@ -125,6 +127,67 @@ const caps = computed(() => workspace.capabilities);
             </code>
           </li>
         </ul>
+      </div>
+    </div>
+
+    <!-- Compiled YAML Rules Diagnostics (Stage 2 Rule Pack) -->
+    <div
+      v-if="compiledRules.length > 0"
+      class="rounded-xl border border-indigo-500/30 bg-slate-900/75 p-4"
+    >
+      <div class="flex items-center justify-between gap-2 text-xs font-semibold text-indigo-200">
+        <div class="flex items-center gap-1.5">
+          <FileCode2 class="h-4 w-4 text-indigo-400" />
+          <span>YAML 规则编译与执行诊断 ({{ compiledRules.length }})</span>
+        </div>
+        <span class="text-[11px] font-normal text-slate-400">
+          点击已执行规则可展开查看编译后的 DuckDB SQL
+        </span>
+      </div>
+      <div class="mt-3 space-y-1.5">
+        <div
+          v-for="r in compiledRules"
+          :key="r.id"
+          class="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span
+                class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                :class="
+                  r.status === 'EXECUTED'
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-300'
+                "
+              >
+                {{ r.status === 'EXECUTED' ? '已执行' : '已跳过' }}
+              </span>
+              <code class="text-[11px] text-sky-300">{{ r.id }}</code>
+              <span class="truncate text-slate-200">{{ r.title }}</span>
+              <span class="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                {{ r.type }}
+              </span>
+            </div>
+            <div class="flex items-center gap-2 text-[11px]">
+              <span v-if="r.status === 'EXECUTED'" class="font-mono text-slate-300 tabular-nums">
+                命中 {{ r.rowCount }} 条
+              </span>
+              <span v-else class="text-amber-300/90">{{ r.skipReason }}</span>
+              <button
+                v-if="r.compiledSql"
+                type="button"
+                class="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700 cursor-pointer"
+                @click="expandedRuleId = expandedRuleId === r.id ? null : r.id"
+              >
+                {{ expandedRuleId === r.id ? '收起 SQL' : '查看 SQL' }}
+              </button>
+            </div>
+          </div>
+          <pre
+            v-if="expandedRuleId === r.id && r.compiledSql"
+            class="mt-2 overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] text-emerald-200 whitespace-pre-wrap"
+          >{{ r.compiledSql }}</pre>
+        </div>
       </div>
     </div>
 
