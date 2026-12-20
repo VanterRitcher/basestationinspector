@@ -128,6 +128,8 @@ enriched AS (
     r.*,
     'ITBBU' AS platform,
     FALSE AS is_all_in_one,
+    FALSE AS is_cfs,
+    FALSE AS is_fs,
     COALESCE(et.equip_type, '') AS mapped_equip_type,
     et.optical_port_count AS total_optical_ports,
     COALESCE(ct.total_cap_m, 0) AS cap_m,

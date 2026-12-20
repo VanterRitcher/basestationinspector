@@ -74,6 +74,10 @@ const typeBadgeClass = computed(() => {
       return 'bg-violet-500/20 text-violet-300 border-violet-500/35';
     case 'PRRU':
       return 'bg-teal-500/20 text-teal-300 border-teal-500/35';
+    case 'CFS':
+      return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+    case 'FS':
+      return 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40';
     default:
       return 'bg-cyan-500/20 text-cyan-200 border-cyan-500/35';
   }
@@ -161,8 +165,11 @@ function carrierTechBadgeClass(tech: string): string {
         </span>
       </div>
 
-      <!-- Active Carriers Display (RAT + Bandwidth + Count; NO capacity check on RF units) -->
-      <div v-if="data.rf.unit_type.toUpperCase() !== 'PB'" class="mt-2">
+      <!-- Active Carriers Display (RAT + Bandwidth + Count; NO capacity check on RF units; hidden on PB/CFS/FS bridge cards) -->
+      <div
+        v-if="!['PB', 'CFS', 'FS'].includes(data.rf.unit_type.toUpperCase())"
+        class="mt-2"
+      >
         <template v-if="skipCapacityCheck">
           <div v-if="carriersSummary.length > 0" class="flex flex-wrap gap-1">
             <span

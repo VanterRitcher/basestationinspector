@@ -54,6 +54,7 @@ import {
   type CompileContext,
   type TableSchemaInfo,
 } from './ruleCompiler';
+import { runSdrBoardReclaimAnalysis } from './sdrReclaimAnalyzer';
 
 function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
@@ -832,6 +833,13 @@ export class InMemoryDuckDBEngine {
       );
       views.push(meta);
       this.datasets.set(meta.id, meta);
+    }
+
+    // 7.5 Run SDR physical board reclaim analysis when SDR CDM tables are present
+    const sdrReclaimViews = await runSdrBoardReclaimAnalysis(this.conn);
+    for (const rv of sdrReclaimViews) {
+      views.push(rv);
+      this.datasets.set(rv.id, rv);
     }
 
     // 8. Resolve declarative viz_panels & ne_panels from views.yaml

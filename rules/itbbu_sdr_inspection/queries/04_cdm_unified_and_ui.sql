@@ -92,46 +92,104 @@ FROM cdm_hw h
 LEFT JOIN cdm_ne n ON n.ne_id = h.ne_id
 LEFT JOIN used_cnt u ON u.ne_id = h.ne_id AND u.hw_id = h.hw_id;
 
--- 4.3 递归解析物理光路/网线级联跳数 (hop_no) 与最终归属物理基带板 (phy_board_id)
+-- 4.3 递归解析物理光路/网线级联跳数 (hop_no)、CFS 端口配对映射(7→1..12→6)、FS 背板交换与最终归属物理基带板 (phy_board_id)
 CREATE OR REPLACE TABLE stg_rf_phy_path AS
 WITH RECURSIVE walk AS (
+  -- 起点 1：基带板下联光口
   SELECT
     f.ne_id,
     f.cable_id,
     f.source_node,
     f.target_node,
+    f.target_port_no AS entry_port_no,
     f.source_node AS root_board_id,
+    f.cable_id AS root_cable_id,
+    FALSE AS via_fs,
+    COALESCE(tgt.is_cfs, FALSE) AS via_cfs,
+    CASE WHEN COALESCE(tgt.is_cfs, FALSE) THEN f.target_node ELSE '' END AS bridge_node_id,
+    COALESCE(tgt.is_cfs, FALSE) AS target_is_cfs,
     1 AS hop_no,
     f.source_node || '->' || f.target_node AS path_guard
   FROM cdm_fiber f
   INNER JOIN cdm_hw b
     ON b.ne_id = f.ne_id AND b.hw_id = f.source_node AND b.is_board
+  LEFT JOIN cdm_hw tgt
+    ON tgt.ne_id = f.ne_id AND tgt.hw_id = f.target_node
+
   UNION ALL
+
+  -- 起点 2：SDR FS 光口交换板（通过背板跨板引用任意基带板，不占用基带板物理光口）
   SELECT
     f.ne_id,
     f.cable_id,
     f.source_node,
     f.target_node,
+    f.target_port_no AS entry_port_no,
+    f.source_node AS root_board_id,
+    CAST(NULL AS VARCHAR) AS root_cable_id,
+    TRUE AS via_fs,
+    FALSE AS via_cfs,
+    f.source_node AS bridge_node_id,
+    COALESCE(tgt.is_cfs, FALSE) AS target_is_cfs,
+    1 AS hop_no,
+    f.source_node || '->' || f.target_node AS path_guard
+  FROM cdm_fiber f
+  INNER JOIN cdm_hw b
+    ON b.ne_id = f.ne_id AND b.hw_id = f.source_node AND b.is_fs
+  LEFT JOIN cdm_hw tgt
+    ON tgt.ne_id = f.ne_id AND tgt.hw_id = f.target_node
+
+  UNION ALL
+
+  -- 递归下探：遇到 CFS 时严格执行 7→1, 8→2, ..., 12→6 端口映射配对
+  SELECT
+    f.ne_id,
+    f.cable_id,
+    f.source_node,
+    f.target_node,
+    f.target_port_no AS entry_port_no,
     w.root_board_id,
+    w.root_cable_id,
+    w.via_fs,
+    (w.via_cfs OR COALESCE(tgt.is_cfs, FALSE)) AS via_cfs,
+    CASE
+      WHEN w.bridge_node_id <> '' THEN w.bridge_node_id
+      WHEN COALESCE(tgt.is_cfs, FALSE) THEN f.target_node
+      ELSE ''
+    END AS bridge_node_id,
+    COALESCE(tgt.is_cfs, FALSE) AS target_is_cfs,
     w.hop_no + 1 AS hop_no,
     w.path_guard || '->' || f.target_node AS path_guard
   FROM cdm_fiber f
   INNER JOIN walk w
     ON w.ne_id = f.ne_id AND w.target_node = f.source_node
+  LEFT JOIN cdm_hw tgt
+    ON tgt.ne_id = f.ne_id AND tgt.hw_id = f.target_node
   WHERE w.hop_no < 8
     AND strpos(w.path_guard, '->' || f.target_node) = 0
+    AND (
+      NOT w.target_is_cfs
+      OR (
+        TRY_CAST(regexp_extract(f.source_port_no, '(\d+)', 1) AS INTEGER) - 6
+          = TRY_CAST(regexp_extract(w.entry_port_no, '(\d+)', 1) AS INTEGER)
+      )
+    )
 )
 SELECT
-  ne_id, cable_id, source_node, target_node, root_board_id, hop_no
+  ne_id, cable_id, source_node, target_node, root_board_id, root_cable_id, via_fs, via_cfs, bridge_node_id, hop_no
 FROM walk
-QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id, cable_id ORDER BY hop_no ASC) = 1;
+QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id, cable_id ORDER BY hop_no ASC, via_fs ASC) = 1;
 
 CREATE OR REPLACE TABLE stg_rf_root_board AS
 SELECT
   ne_id,
   target_node AS rf_id,
   MIN(hop_no) AS min_hop_no,
-  ARG_MIN(root_board_id, hop_no) AS phy_board_id
+  ARG_MIN(root_board_id, hop_no) AS phy_board_id,
+  ARG_MIN(root_cable_id, hop_no) AS root_cable_id,
+  ARG_MIN(via_fs, hop_no) AS via_fs,
+  ARG_MIN(via_cfs, hop_no) AS via_cfs,
+  ARG_MIN(bridge_node_id, hop_no) AS bridge_node_id
 FROM stg_rf_phy_path
 GROUP BY ne_id, target_node;
 
@@ -555,7 +613,7 @@ SELECT
 FROM grouped
 GROUP BY ne_id, rf_id;
 
--- 4.7 载波逻辑基带板 vs 物理光口板交叉判定
+-- 4.7 载波逻辑基带板 vs 物理光口板交叉判定（含 FS 背板跨板与 CFS 桥接识别）
 CREATE OR REPLACE TABLE stg_carrier_resolved AS
 WITH carrier_rf_agg AS (
   SELECT
@@ -565,6 +623,9 @@ WITH carrier_rf_agg AS (
     string_agg(b.rf_id, ';' ORDER BY b.rf_id) AS rf_ids_text,
     COUNT(*) AS rf_cnt,
     MAX(COALESCE(r.phy_board_id, CASE WHEN aio.is_all_in_one THEN aio.hw_id ELSE NULL END)) AS phy_board_id,
+    BOOL_OR(COALESCE(r.via_fs, FALSE)) AS via_fs,
+    BOOL_OR(COALESCE(r.via_cfs, FALSE)) AS via_cfs,
+    MAX(COALESCE(r.bridge_node_id, '')) AS bridge_node_id,
     COUNT(*) FILTER (WHERE ru.rf_id IS NULL AND aio.hw_id IS NULL) AS missing_rf_cnt
   FROM cdm_cell_rf b
   LEFT JOIN stg_rf_root_board r ON r.ne_id = b.ne_id AND r.rf_id = b.rf_id
@@ -591,6 +652,9 @@ SELECT
   COALESCE(ra.rf_cnt, 0) AS rf_cnt,
   COALESCE(ra.missing_rf_cnt, 0) AS missing_rf_cnt,
   COALESCE(ra.phy_board_id, '') AS phy_board_id,
+  COALESCE(ra.via_fs, FALSE) AS via_fs,
+  COALESCE(ra.via_cfs, FALSE) AS via_cfs,
+  COALESCE(ra.bridge_node_id, '') AS bridge_node_id,
   pc.member_board_ids AS ref_board_ids,
   COALESCE(pc.member_board_ids[1], '') AS primary_ref_board_id,
   CASE WHEN pc.member_board_count >= 2 THEN c.bp_key ELSE NULL END AS ref_pool_id,
@@ -598,6 +662,7 @@ SELECT
   COALESCE(sd.bp_name, '') AS bp_name,
   (pc.bp_key IS NULL AND c.bp_key <> '') AS is_bp_missing,
   CASE
+    WHEN COALESCE(ra.via_fs, FALSE) AND COALESCE(pc.member_board_ids[1], '') <> '' THEN TRUE
     WHEN COALESCE(ra.phy_board_id, '') <> ''
      AND pc.member_board_ids IS NOT NULL
      AND NOT list_contains(pc.member_board_ids, ra.phy_board_id)
@@ -1219,6 +1284,9 @@ SELECT
     '引用槽位(bp_slot)', cr.bp_slot,
     '引用单板型号(bp_name)', cr.bp_name,
     '引用射频(rru_key)', cr.rf_ids_text,
+    'via_fs', cr.via_fs,
+    'via_cfs', cr.via_cfs,
+    'bridge_node_id', cr.bridge_node_id,
     'ref_board_ids', COALESCE(cr.ref_board_ids, [])
   ) AS ext_json
 FROM stg_carrier_resolved cr;

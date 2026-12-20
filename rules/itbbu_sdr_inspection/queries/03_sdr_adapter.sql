@@ -147,6 +147,8 @@ enriched AS (
     CASE WHEN sr.subrack_type IN ('0', '8') THEN d.slot_no ELSE '' END AS slot_no,
     CASE
       WHEN sr.subrack_type = '5' THEN '一体化设备'
+      WHEN UPPER(TRIM(d.model_name)) = 'CFS' OR UPPER(TRIM(d.model_name)) LIKE 'CFS%' OR UPPER(COALESCE(et.equip_type, '')) = 'CFS' THEN 'CFS 光口桥接板(1-6↔7-12)'
+      WHEN UPPER(TRIM(d.model_name)) = 'FS' OR UPPER(TRIM(d.model_name)) LIKE 'FS%' OR UPPER(COALESCE(et.equip_type, '')) = 'FS' THEN 'FS 光口交换板(支持跨板引用)'
       WHEN sr.subrack_type IN ('0', '8') THEN '机框单板(SubRack=' || sr.subrack_type || ')'
       ELSE ''
     END AS hw_func,
@@ -155,15 +157,28 @@ enriched AS (
     d._row_num,
     'SDR' AS platform,
     (sr.subrack_type = '5') AS is_all_in_one,
+    (UPPER(TRIM(d.model_name)) = 'CFS' OR UPPER(TRIM(d.model_name)) LIKE 'CFS%' OR UPPER(COALESCE(et.equip_type, '')) = 'CFS') AS is_cfs,
+    (UPPER(TRIM(d.model_name)) = 'FS' OR UPPER(TRIM(d.model_name)) LIKE 'FS%' OR UPPER(COALESCE(et.equip_type, '')) = 'FS') AS is_fs,
     COALESCE(et.equip_type, '') AS mapped_equip_type,
-    et.optical_port_count AS total_optical_ports,
+    COALESCE(
+      et.optical_port_count,
+      CASE
+        WHEN UPPER(TRIM(d.model_name)) = 'CFS' OR UPPER(TRIM(d.model_name)) LIKE 'CFS%' THEN 12
+        WHEN UPPER(TRIM(d.model_name)) = 'FS' OR UPPER(TRIM(d.model_name)) LIKE 'FS%' THEN 6
+        ELSE NULL
+      END
+    ) AS total_optical_ports,
     COALESCE(ct.total_cap_m, 0) AS cap_m,
     COALESCE(ct.cap_summary_label, '') AS cap_summary_label,
     COALESCE(cr.cap_spec_raw, '') AS cap_spec_raw,
     (ct.func_mode IS NOT NULL) AS has_cap_entry,
     EXISTS (SELECT 1 FROM stg_sdr_used_as_bp ub WHERE ub.ne_id = d.ne_id AND ub.board_id = d.hw_id) AS in_bp_pool,
     EXISTS (SELECT 1 FROM cdm_sdr_fiber f WHERE f.ne_id = d.ne_id AND f.source_node = d.hw_id) AS has_downlink_fiber,
-    EXISTS (SELECT 1 FROM cdm_sdr_fiber f WHERE f.ne_id = d.ne_id AND f.target_node = d.hw_id) AS has_uplink_fiber
+    -- FS 通过机框背板与所有基带板互联，无需上联光纤，视作有上联连接以避免误报孤立硬件
+    (
+      EXISTS (SELECT 1 FROM cdm_sdr_fiber f WHERE f.ne_id = d.ne_id AND f.target_node = d.hw_id)
+      OR (UPPER(TRIM(d.model_name)) = 'FS' OR UPPER(TRIM(d.model_name)) LIKE 'FS%' OR UPPER(COALESCE(et.equip_type, '')) = 'FS')
+    ) AS has_uplink_fiber
   FROM base_dg d
   LEFT JOIN subrack_norm sr ON sr.ne_id = d.ne_id AND sr.rack_no = d.rack_no
   LEFT JOIN stg_equip_type_dict et ON et.platform = 'SDR' AND et.model_name = d.model_name
@@ -177,31 +192,43 @@ SELECT
     WHEN u.slot_no <> '' THEN '槽位 ' || u.slot_no
     ELSE u.hw_id
   END AS slot_label,
+  -- CFS 与 FS 均不是基带板，强制排除出 is_board
   (
-    UPPER(u.mapped_equip_type) IN ('BBU', 'BPN', 'BBP', '基带板', '一体化设备')
-    OR u.is_all_in_one
-    OR (u.slot_no <> '' AND UPPER(u.mapped_equip_type) NOT IN ('CC', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板') AND (
-      u.in_bp_pool
-      OR u.has_downlink_fiber
-      OR UPPER(u.model_name) LIKE 'BP%'
-    ))
-    OR (u.in_bp_pool AND NOT u.has_uplink_fiber)
+    NOT u.is_cfs
+    AND NOT u.is_fs
+    AND (
+      UPPER(u.mapped_equip_type) IN ('BBU', 'BPN', 'BBP', '基带板', '一体化设备')
+      OR u.is_all_in_one
+      OR (u.slot_no <> '' AND UPPER(u.mapped_equip_type) NOT IN ('CC', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板', 'CFS', 'FS') AND (
+        u.in_bp_pool
+        OR u.has_downlink_fiber
+        OR UPPER(u.model_name) LIKE 'BP%'
+      ))
+      OR (u.in_bp_pool AND NOT u.has_uplink_fiber)
+    )
   ) AS is_board,
+  -- CFS 与 FS 保留在拓扑视图中，不按普通非射频机框单板隐藏
   (
-    UPPER(u.mapped_equip_type) IN ('CC', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板')
-    OR (
-      u.slot_no <> ''
-      AND NOT u.is_all_in_one
-      AND UPPER(u.mapped_equip_type) NOT IN ('BBU', 'BPN', 'BBP', '基带板', 'RRU', 'PB', 'PRRU', 'AAU')
-      AND NOT u.in_bp_pool
-      AND NOT u.has_downlink_fiber
-      AND NOT u.has_uplink_fiber
+    NOT u.is_cfs
+    AND NOT u.is_fs
+    AND (
+      UPPER(u.mapped_equip_type) IN ('CC', '主控板', '电源', '风扇', 'FAN', 'PM', '非射频单板')
+      OR (
+        u.slot_no <> ''
+        AND NOT u.is_all_in_one
+        AND UPPER(u.mapped_equip_type) NOT IN ('BBU', 'BPN', 'BBP', '基带板', 'RRU', 'PB', 'PRRU', 'AAU')
+        AND NOT u.in_bp_pool
+        AND NOT u.has_downlink_fiber
+        AND NOT u.has_uplink_fiber
+      )
     )
   ) AS is_non_rf_shelf_card,
   CASE
+    WHEN u.is_cfs THEN 'CFS'
+    WHEN u.is_fs THEN 'FS'
     WHEN u.mapped_equip_type <> '' THEN
       CASE
-        WHEN UPPER(u.mapped_equip_type) IN ('AAU', 'RRU', 'PB', 'PRRU') THEN UPPER(u.mapped_equip_type)
+        WHEN UPPER(u.mapped_equip_type) IN ('AAU', 'RRU', 'PB', 'PRRU', 'CFS', 'FS') THEN UPPER(u.mapped_equip_type)
         ELSE u.mapped_equip_type
       END
     WHEN UPPER(u.model_name) LIKE '%PB%' OR UPPER(u.model_name) LIKE '%RHUB%' OR UPPER(u.user_label) LIKE '%PB%'

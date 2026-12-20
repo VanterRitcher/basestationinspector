@@ -473,8 +473,10 @@ const graphElements = computed(() => {
   }
 
   // 6. Cross-Board Baseband Compute Links (blue dashed curved arc)
+  const seenComputeEdge = new Set<string>();
   for (const link of hl.computeLinks) {
     if (hidden.has(link.sourceRfId)) continue;
+    seenComputeEdge.add(`${link.sourceRfId}->${link.targetBoardId}`);
     edges.push({
       id: link.id,
       type: 'compute-link',
@@ -487,6 +489,35 @@ const graphElements = computed(() => {
       data: {
         label: link.label,
         cellName: link.cellName,
+      } satisfies ComputeLinkEdgeData,
+    });
+  }
+
+  // 7. Persistent logical compute links from SDR FS / CFS bridge boards to referenced baseband boards
+  const bridgePairs = new Map<string, { bridgeId: string; boardId: string; kind: 'FS' | 'CFS' }>();
+  for (const cell of data.cells) {
+    const bridgeId = String(cell.ext['bridge_node_id'] ?? '').trim();
+    if (!bridgeId || !cell.ref_board_id || hidden.has(bridgeId)) continue;
+    if (!rfMap.has(bridgeId) || !boardMap.has(cell.ref_board_id)) continue;
+    const kind: 'FS' | 'CFS' = cell.ext['via_fs'] === true ? 'FS' : 'CFS';
+    const pairKey = `${bridgeId}->${cell.ref_board_id}`;
+    if (!bridgePairs.has(pairKey) && !seenComputeEdge.has(pairKey)) {
+      bridgePairs.set(pairKey, { bridgeId, boardId: cell.ref_board_id, kind });
+    }
+  }
+  for (const [pairKey, info] of bridgePairs.entries()) {
+    edges.push({
+      id: `bridge-compute:${pairKey}`,
+      type: 'compute-link',
+      source: info.bridgeId,
+      sourceHandle: 'compute-top-src',
+      target: info.boardId,
+      targetHandle: 'compute-top-tgt',
+      selectable: false,
+      zIndex: 15,
+      data: {
+        label: info.kind === 'FS' ? `FS 跨板基带 → ${info.boardId}` : `CFS 桥接基带 → ${info.boardId}`,
+        cellName: info.kind === 'FS' ? 'FS 背板光口交换引用' : 'CFS 端口映射桥接引用',
       } satisfies ComputeLinkEdgeData,
     });
   }
