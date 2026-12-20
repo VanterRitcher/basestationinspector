@@ -5,8 +5,8 @@ const api: BsiRendererApi = {
   getPathForFile(file: File): string {
     return webUtils.getPathForFile(file);
   },
-  pickDataFiles() {
-    return ipcRenderer.invoke(IPC_CHANNELS.PICK_DATA_FILES);
+  pickDataFiles(platform?: 'ITBBU' | 'SDR' | 'DICT') {
+    return ipcRenderer.invoke(IPC_CHANNELS.PICK_DATA_FILES, platform);
   },
   pickSqlFile() {
     return ipcRenderer.invoke(IPC_CHANNELS.PICK_SQL_FILE);

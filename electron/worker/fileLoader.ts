@@ -261,7 +261,11 @@ function inferPlatformFromNeTypeSamples(samples: string[]): PlatformKind {
   return 'UNKNOWN';
 }
 
-function classifySingleCandidate(item: ParsedSheetData, workbookPlatform: PlatformKind): void {
+function classifySingleCandidate(
+  item: ParsedSheetData,
+  workbookPlatform: PlatformKind,
+  explicitPlatform?: PlatformKind
+): void {
   const { candidate, rawRows } = item;
   const sheetKey =
     candidate.sheetName === '__CSV__'
@@ -270,14 +274,15 @@ function classifySingleCandidate(item: ParsedSheetData, workbookPlatform: Platfo
   const sheetLower = sheetKey.toLowerCase();
   const headerSet = new Set(candidate.headers.map((h) => h.trim()));
 
+  const strictExplicit =
+    explicitPlatform === 'ITBBU' || explicitPlatform === 'SDR' ? explicitPlatform : undefined;
+
   if (candidate.tableRole === 'META_INDEX') {
-    if (!candidate.platformHint || candidate.platformHint === 'UNKNOWN') {
-      candidate.platformHint = workbookPlatform;
-    }
+    candidate.platformHint = strictExplicit ?? (workbookPlatform !== 'UNKNOWN' ? workbookPlatform : candidate.platformHint ?? 'UNKNOWN');
     return;
   }
 
-  // Dictionary tables
+  // Dictionary tables always keep their dictionary role & platform
   if (sheetLower in DICT_SHEET_PLATFORM) {
     candidate.tableRole = 'DICT';
     candidate.platformHint = DICT_SHEET_PLATFORM[sheetLower];
@@ -309,7 +314,12 @@ function classifySingleCandidate(item: ParsedSheetData, workbookPlatform: Platfo
     candidate.tableRole = 'EXT_TABLE';
   }
 
-  // Platform inference priority: mocPath > workbookPlatform > 网元类型 samples > known sheet name
+  // Platform priority: explicit user entry slot (ITBBU / SDR) > mocPath > workbookPlatform > 网元类型 > known sheet name
+  if (strictExplicit) {
+    candidate.platformHint = strictExplicit;
+    return;
+  }
+
   const fromMoc = inferPlatformFromMoc(candidate.mocPath);
   if (fromMoc !== 'UNKNOWN') {
     candidate.platformHint = fromMoc;
@@ -333,9 +343,13 @@ function classifySingleCandidate(item: ParsedSheetData, workbookPlatform: Platfo
 /**
  * Enriches all sheets in one Excel workbook using its optional `index` sheet (`索引` -> `MOC路径`).
  */
-function enrichWorkbookCandidates(results: ParsedSheetData[]): void {
+function enrichWorkbookCandidates(
+  results: ParsedSheetData[],
+  explicitPlatform?: PlatformKind
+): void {
   const mocBySheetLower = new Map<string, string>();
-  let workbookPlatform: PlatformKind = 'UNKNOWN';
+  let workbookPlatform: PlatformKind =
+    explicitPlatform === 'ITBBU' || explicitPlatform === 'SDR' ? explicitPlatform : 'UNKNOWN';
 
   // 1. Parse `index` sheet if present
   for (const item of results) {
@@ -404,14 +418,17 @@ function enrichWorkbookCandidates(results: ParsedSheetData[]): void {
     if (mappedMoc) {
       item.candidate.mocPath = mappedMoc;
     }
-    classifySingleCandidate(item, workbookPlatform);
+    classifySingleCandidate(item, workbookPlatform, explicitPlatform);
   }
 }
 
 /**
  * Scans one CSV or Excel file and returns all SheetCandidates (1 for CSV, N for multi-sheet Excel).
  */
-export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
+export function scanFileToCandidates(
+  filePath: string,
+  explicitPlatform?: PlatformKind
+): ParsedSheetData[] {
   const fileName = path.basename(filePath);
   const ext = path.extname(filePath).toLowerCase();
 
@@ -447,7 +464,11 @@ export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
     };
 
     const single: ParsedSheetData = { candidate, rawRows };
-    classifySingleCandidate(single, 'UNKNOWN');
+    classifySingleCandidate(
+      single,
+      explicitPlatform === 'ITBBU' || explicitPlatform === 'SDR' ? explicitPlatform : 'UNKNOWN',
+      explicitPlatform
+    );
     return [single];
   }
 
@@ -491,7 +512,7 @@ export function scanFileToCandidates(filePath: string): ParsedSheetData[] {
       };
       results.push({ candidate, rawRows });
     }
-    enrichWorkbookCandidates(results);
+    enrichWorkbookCandidates(results, explicitPlatform);
     return results;
   }
 

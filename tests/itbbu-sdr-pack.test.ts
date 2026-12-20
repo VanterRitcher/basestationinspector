@@ -56,15 +56,15 @@ async function run(): Promise<void> {
         ['10', '1001', '核心枢纽ITBBU', 'ITBBU'],
       ],
       ReplaceableUnit: [
-        ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '设备功能模式', '硬件功能', '槽位编号', '用户定义信息'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_6', 'VBP_1_6', 'VBPd04', 'M_NR_FDL', 'BBU', '6', '6槽基带板'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPd04', 'M_NR_FDL', 'BBU', '7', '7槽基带板'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VSW_1_1', 'VSW_1_1', 'VSWd2', '', '主控', '1', '主控板'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=AAU_10', 'AAU_10', 'A9611A', '', 'AAU', '', '楼顶AAU10'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=RRU_20', 'RRU_20', 'R8862A', '', 'RRU', '', '宏站RRU20'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PB_40', 'PB_40', 'PB1128', '', 'PB', '', '室分PB40'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PRRU_50', 'PRRU_50', 'QCell_pRRU', '', 'PRRU', '', '一楼pRRU50'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PRRU_51', 'PRRU_51', 'QCell_pRRU', '', 'PRRU', '', '二楼pRRU51'],
+        ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '设备功能模式', '硬件功能', '槽位编号', '用户定义信息', '机框位置'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_6', 'VBP_1_6', 'VBPd04', 'M_NR_FDL', 'BBU', '6', '6槽基带板', 'Equipment=1,SubRack=1'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPd04', 'M_NR_FDL', 'BBU', '7', '7槽基带板', 'Equipment=1,SubRack=1'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VSW_1_1', 'VSW_1_1', 'VSWd2', '', '主控', '1', '主控板', 'Equipment=1,SubRack=1'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=AAU_10', 'AAU_10', 'A9611A', '', 'AAU', '', '楼顶AAU10', ''],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=RRU_20', 'RRU_20', 'R8862A', '', 'RRU', '', '宏站RRU20', ''],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PB_40', 'PB_40', 'PB1128', '', 'PB', '', '室分PB40', ''],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PRRU_50', 'PRRU_50', 'QCell_pRRU', '', 'PRRU', '', '一楼pRRU50', ''],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=PRRU_51', 'PRRU_51', 'QCell_pRRU', '', 'PRRU', '', '二楼pRRU51', ''],
       ],
       RiCable: [
         ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '上级无线接口', '下级无线接口'],
@@ -298,12 +298,25 @@ async function run(): Promise<void> {
     });
 
     console.log('[v2-test] 2. Executing official rules/itbbu_sdr_inspection on mixed ITBBU + SDR data...');
-    const summary = await engine.executeRulePack(packDir, undefined, [itbbuPath, sdrPath, dictPath]);
+    const summary = await engine.executeRulePack(
+      packDir,
+      undefined,
+      [itbbuPath, sdrPath, dictPath],
+      {
+        [itbbuPath]: 'ITBBU',
+        [sdrPath]: 'SDR',
+      }
+    );
 
     assert.equal(summary.capabilities.mode, 'rule-pack');
     assert.equal(summary.capabilities.hasTopology, true, 'Unified v_ui_* topology views should be active');
     assert.equal(summary.capabilities.hasCellTree, true);
     assert.equal(summary.neCount, 3, 'Should discover 1 ITBBU + 2 SDR NEs');
+    assert.equal(
+      summary.capabilities.danglingRefCount,
+      0,
+      'ITBBU ReplaceableUnit.机框位置 -> SubRack must NOT false-alarm when SDR SubRack is loaded'
+    );
 
     // Verify ITBBU topology
     const itbbuTopo = await engine.queryNeTopology('10-1001');

@@ -432,7 +432,8 @@ export async function buildMoTreeInDuckDB(
     mocPath: string;
     platform: PlatformKind;
   }
-  const nodeLookup = new Map<string, NodeLookupInfo>(); // `${neId}||${ldn}` -> info
+  const nodeLookupByPlat = new Map<string, NodeLookupInfo>(); // `${platform}||${neId}||${ldn}` -> info
+  const nodeLookupAny = new Map<string, NodeLookupInfo>(); // `${neId}||${ldn}` -> info (fallback for UNKNOWN platform)
   const loadedClassesByPlatform = new Map<string, Set<string>>(); // platform -> Set<moClassLower>
   const allLoadedClasses = new Set<string>();
 
@@ -586,12 +587,16 @@ export async function buildMoTreeInDuckDB(
                 nodeAppender.appendInteger(row.rowNum);
                 nodeAppender.endRow();
 
-                nodeLookup.set(`${neId}||${rawLdn}`, {
+                const nodeInfo: NodeLookupInfo = {
                   tableName: grp.tableName,
                   sheetName: grp.sheetName,
                   mocPath: grp.mocPath ?? '',
                   platform: grp.platform,
-                });
+                };
+                nodeLookupByPlat.set(`${grp.platform}||${neId}||${rawLdn}`, nodeInfo);
+                if (!nodeLookupAny.has(`${neId}||${rawLdn}`)) {
+                  nodeLookupAny.set(`${neId}||${rawLdn}`, nodeInfo);
+                }
 
                 const clsLower = parsed.moClass.toLowerCase();
                 allLoadedClasses.add(clsLower);
@@ -692,20 +697,27 @@ export async function buildMoTreeInDuckDB(
     catAppender.closeSync();
   }
 
-  // Resolve and write `_mo_ref_edges`
+  // Resolve and write `_mo_ref_edges` (strictly platform-scoped for ITBBU / SDR!)
   let danglingRefCount = 0;
   const edgeAppender = await conn.createAppender('_mo_ref_edges');
   try {
     for (const ref of pendingRefs) {
-      const exactHit = nodeLookup.get(`${ref.neId}||${ref.rawTarget}`);
+      const isStrictPlatform = ref.platform === 'ITBBU' || ref.platform === 'SDR';
+      const lookup = (ldn: string): NodeLookupInfo | undefined =>
+        isStrictPlatform
+          ? nodeLookupByPlat.get(`${ref.platform}||${ref.neId}||${ldn}`)
+          : nodeLookupByPlat.get(`${ref.platform}||${ref.neId}||${ldn}`) ??
+            nodeLookupAny.get(`${ref.neId}||${ldn}`);
+
+      const exactHit = lookup(ref.rawTarget);
       const strippedLdn = exactHit ? ref.rawTarget : stripSubPortSegments(ref.rawTarget);
-      const hit = exactHit ?? nodeLookup.get(`${ref.neId}||${strippedLdn}`);
+      const hit = exactHit ?? lookup(strippedLdn);
       const targetParsed = parseLdn(strippedLdn);
       const targetClassLower = targetParsed.moClass.toLowerCase();
 
       const platClasses = loadedClassesByPlatform.get(ref.platform);
       const targetClassLoaded = Boolean(
-        hit || platClasses?.has(targetClassLower) || allLoadedClasses.has(targetClassLower)
+        hit || (isStrictPlatform ? platClasses?.has(targetClassLower) : allLoadedClasses.has(targetClassLower))
       );
       const targetExists = Boolean(hit);
       if (targetClassLoaded && !targetExists) {

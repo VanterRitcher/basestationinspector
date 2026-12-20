@@ -3,6 +3,7 @@ import { ref, computed } from 'vue';
 import type {
   BuildSummary,
   ConfirmedSourceMapping,
+  PlatformKind,
   PreflightResult,
   SessionStatus,
 } from '@shared/types';
@@ -26,7 +27,28 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const moBrowserNeFilter = ref<string>('');
 
   const sqlPath = ref<string | null>(null);
-  const dataFilePaths = ref<string[]>([]);
+  const itbbuFilePaths = ref<string[]>([]);
+  const sdrFilePaths = ref<string[]>([]);
+  const dictFilePaths = ref<string[]>([]);
+
+  const dataFilePaths = computed<string[]>(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const p of [...itbbuFilePaths.value, ...sdrFilePaths.value, ...dictFilePaths.value]) {
+      if (p && !seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    }
+    return out;
+  });
+
+  const filePlatformHints = computed<Record<string, PlatformKind>>(() => {
+    const map: Record<string, PlatformKind> = {};
+    for (const p of itbbuFilePaths.value) map[p] = 'ITBBU';
+    for (const p of sdrFilePaths.value) map[p] = 'SDR';
+    return map;
+  });
 
   const preflightResult = ref<PreflightResult | null>(null);
   const preflightModalOpen = ref(false);
@@ -73,18 +95,53 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     errorMessage.value = null;
   }
 
+  function addItbbuFiles(paths: string[]) {
+    const clean = paths.filter(Boolean);
+    if (clean.length === 0) return;
+    const incoming = new Set(clean);
+    sdrFilePaths.value = sdrFilePaths.value.filter((p) => !incoming.has(p));
+    dictFilePaths.value = dictFilePaths.value.filter((p) => !incoming.has(p));
+    itbbuFilePaths.value = Array.from(new Set([...itbbuFilePaths.value, ...clean]));
+  }
+
+  function removeItbbuFile(filePath: string) {
+    itbbuFilePaths.value = itbbuFilePaths.value.filter((p) => p !== filePath);
+  }
+
+  function addSdrFiles(paths: string[]) {
+    const clean = paths.filter(Boolean);
+    if (clean.length === 0) return;
+    const incoming = new Set(clean);
+    itbbuFilePaths.value = itbbuFilePaths.value.filter((p) => !incoming.has(p));
+    dictFilePaths.value = dictFilePaths.value.filter((p) => !incoming.has(p));
+    sdrFilePaths.value = Array.from(new Set([...sdrFilePaths.value, ...clean]));
+  }
+
+  function removeSdrFile(filePath: string) {
+    sdrFilePaths.value = sdrFilePaths.value.filter((p) => p !== filePath);
+  }
+
+  function addDictFiles(paths: string[]) {
+    const clean = paths.filter(Boolean);
+    if (clean.length === 0) return;
+    const incoming = new Set(clean);
+    itbbuFilePaths.value = itbbuFilePaths.value.filter((p) => !incoming.has(p));
+    sdrFilePaths.value = sdrFilePaths.value.filter((p) => !incoming.has(p));
+    dictFilePaths.value = Array.from(new Set([...dictFilePaths.value, ...clean]));
+  }
+
+  function removeDictFile(filePath: string) {
+    dictFilePaths.value = dictFilePaths.value.filter((p) => p !== filePath);
+  }
+
   function addDataFiles(paths: string[]) {
-    const existing = new Set(dataFilePaths.value);
-    for (const p of paths) {
-      if (p && !existing.has(p)) {
-        existing.add(p);
-      }
-    }
-    dataFilePaths.value = Array.from(existing);
+    addDictFiles(paths);
   }
 
   function removeDataFile(filePath: string) {
-    dataFilePaths.value = dataFilePaths.value.filter((p) => p !== filePath);
+    removeItbbuFile(filePath);
+    removeSdrFile(filePath);
+    removeDictFile(filePath);
   }
 
   function setSqlPath(path: string | null) {
@@ -114,8 +171,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     busyText.value = '正在预检文件与工作表映射...';
     try {
       const result = await window.bsiApi.preflight({
-        sqlPath: sqlPath.value,
-        dataFilePaths: [...dataFilePaths.value],
+        sqlPath: String(sqlPath.value),
+        dataFilePaths: Array.from(dataFilePaths.value, String),
+        filePlatformHints: { ...filePlatformHints.value },
       });
       preflightResult.value = result;
       await refreshSessionStatus();
@@ -190,6 +248,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     try {
       const summary = await window.bsiApi.executeMoDiscovery({
         dataFilePaths: Array.from(dataFilePaths.value, String),
+        filePlatformHints: { ...filePlatformHints.value },
       });
       const topoStore = useTopologyStore();
       topoStore.clearAll();
@@ -249,7 +308,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       preflightResult.value = null;
       preflightModalOpen.value = false;
       sqlPath.value = null;
-      dataFilePaths.value = [];
+      itbbuFilePaths.value = [];
+      sdrFilePaths.value = [];
+      dictFilePaths.value = [];
 
       const topoStore = useTopologyStore();
       topoStore.clearAll();
@@ -321,7 +382,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     activeTabId,
     moBrowserNeFilter,
     sqlPath,
+    itbbuFilePaths,
+    sdrFilePaths,
+    dictFilePaths,
     dataFilePaths,
+    filePlatformHints,
     preflightResult,
     preflightModalOpen,
     buildSummary,
@@ -337,6 +402,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     errorCheckCount,
     showToast,
     clearError,
+    addItbbuFiles,
+    removeItbbuFile,
+    addSdrFiles,
+    removeSdrFile,
+    addDictFiles,
+    removeDictFile,
     addDataFiles,
     removeDataFile,
     setSqlPath,

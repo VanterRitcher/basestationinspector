@@ -24,6 +24,7 @@ const workspace = useWorkspaceStore();
 const topoStore = useTopologyStore();
 
 const isDragging = ref(false);
+const draggingSlot = ref<'ITBBU' | 'SDR' | 'DICT' | null>(null);
 const activeResultId = ref<string | null>(null);
 
 const allDatasets = computed(() => {
@@ -113,13 +114,17 @@ async function handlePickRulePack() {
   if (picked) workspace.setSqlPath(picked);
 }
 
-async function handlePickDataFiles() {
-  const picked = await window.bsiApi.pickDataFiles();
-  if (picked.length > 0) workspace.addDataFiles(picked);
+async function handlePickDataFiles(platform: 'ITBBU' | 'SDR' | 'DICT') {
+  const picked = await window.bsiApi.pickDataFiles(platform);
+  if (picked.length === 0) return;
+  if (platform === 'ITBBU') workspace.addItbbuFiles(picked);
+  else if (platform === 'SDR') workspace.addSdrFiles(picked);
+  else workspace.addDictFiles(picked);
 }
 
 function handleDrop(event: DragEvent) {
   isDragging.value = false;
+  draggingSlot.value = null;
   const files = event.dataTransfer?.files;
   if (!files || files.length === 0) return;
 
@@ -139,8 +144,34 @@ function handleDrop(event: DragEvent) {
     }
   }
   if (dataPaths.length > 0) {
-    workspace.addDataFiles(dataPaths);
+    workspace.addDictFiles(dataPaths);
   }
+}
+
+function handleDropFor(slot: 'ITBBU' | 'SDR' | 'DICT', event: DragEvent) {
+  isDragging.value = false;
+  draggingSlot.value = null;
+  const files = event.dataTransfer?.files;
+  if (!files || files.length === 0) return;
+
+  const dataPaths: string[] = [];
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i];
+    const fullPath = window.bsiApi.getPathForFile(f);
+    if (!fullPath) continue;
+    const lower = fullPath.toLowerCase();
+    if (lower.endsWith('.sql') || lower.endsWith('.yaml') || lower.endsWith('.yml')) {
+      workspace.setSqlPath(fullPath);
+    } else if (/\.(csv|xlsx|xls)$/i.test(lower)) {
+      dataPaths.push(fullPath);
+    } else if (!/\.[a-z0-9]{1,5}$/i.test(lower)) {
+      workspace.setSqlPath(fullPath);
+    }
+  }
+  if (dataPaths.length === 0) return;
+  if (slot === 'ITBBU') workspace.addItbbuFiles(dataPaths);
+  else if (slot === 'SDR') workspace.addSdrFiles(dataPaths);
+  else workspace.addDictFiles(dataPaths);
 }
 </script>
 
@@ -185,15 +216,6 @@ function handleDrop(event: DragEvent) {
 
           <button
             type="button"
-            class="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
-            @click="handlePickDataFiles"
-          >
-            <FolderOpen class="h-3.5 w-3.5 text-amber-400" />
-            <span>添加 CSV / Excel</span>
-          </button>
-
-          <button
-            type="button"
             class="flex items-center gap-1.5 rounded-md border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer"
             :class="
               workspace.dataFilePaths.length > 0 && !workspace.isBusy
@@ -224,74 +246,176 @@ function handleDrop(event: DragEvent) {
         </div>
       </div>
 
-      <!-- Staged Files Strip -->
-      <div class="grid grid-cols-1 gap-3 px-4 py-2.5 lg:grid-cols-12">
-        <!-- Template / Rule Pack Slot -->
-        <div class="lg:col-span-4 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <Package
-            v-if="workspace.isRulePackSelected"
-            class="h-4 w-4 shrink-0 text-indigo-400"
-          />
-          <FileCode2 v-else class="h-4 w-4 shrink-0 text-sky-400" />
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500">
-              <span>核查模板 / 规则包</span>
-              <span
+      <!-- Staged Files Grid: Row 1 (Template + Dict) & Row 2 (ITBBU Entry + SDR Entry) -->
+      <div class="space-y-2.5 px-4 py-2.5">
+        <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
+          <!-- Template / Rule Pack Slot -->
+          <div class="lg:col-span-5 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
+            <Package
+              v-if="workspace.isRulePackSelected"
+              class="h-4 w-4 shrink-0 text-indigo-400"
+            />
+            <FileCode2 v-else class="h-4 w-4 shrink-0 text-sky-400" />
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500">
+                <span>核查模板 / 规则包</span>
+                <span
+                  v-if="workspace.sqlPath"
+                  class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                  :class="
+                    workspace.isRulePackSelected
+                      ? 'bg-indigo-500/20 text-indigo-300'
+                      : 'bg-sky-500/20 text-sky-300'
+                  "
+                >
+                  {{ workspace.isRulePackSelected ? 'YAML规则包' : 'SQL' }}
+                </span>
+              </div>
+              <div
                 v-if="workspace.sqlPath"
-                class="rounded px-1 py-0.2 text-[9px] font-semibold"
-                :class="
-                  workspace.isRulePackSelected
-                    ? 'bg-indigo-500/20 text-indigo-300'
-                    : 'bg-sky-500/20 text-sky-300'
-                "
+                class="truncate text-xs font-medium"
+                :class="workspace.isRulePackSelected ? 'text-indigo-300' : 'text-sky-300'"
+                :title="workspace.sqlPath"
               >
-                {{ workspace.isRulePackSelected ? 'YAML规则包' : 'SQL' }}
-              </span>
+                {{ basename(workspace.sqlPath) }}
+              </div>
+              <div v-else class="text-xs text-slate-500">尚未选择规则包或 .sql 模板</div>
             </div>
-            <div
+            <button
               v-if="workspace.sqlPath"
-              class="truncate text-xs font-medium"
-              :class="workspace.isRulePackSelected ? 'text-indigo-300' : 'text-sky-300'"
-              :title="workspace.sqlPath"
+              type="button"
+              class="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 cursor-pointer"
+              @click="workspace.setSqlPath(null)"
             >
-              {{ basename(workspace.sqlPath) }}
-            </div>
-            <div v-else class="text-xs text-slate-500">尚未选择规则包或 .sql 模板</div>
+              <X class="h-3.5 w-3.5" />
+            </button>
           </div>
-          <button
-            v-if="workspace.sqlPath"
-            type="button"
-            class="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 cursor-pointer"
-            @click="workspace.setSqlPath(null)"
-          >
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
 
-        <!-- Data Files Slot -->
-        <div class="lg:col-span-8 flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-          <span class="text-[10px] uppercase tracking-wider text-slate-500 mr-1">
-            数据表 ({{ workspace.dataFilePaths.length }}):
-          </span>
-          <span v-if="workspace.dataFilePaths.length === 0" class="text-xs text-slate-500">
-            请拖入或选择多张网管导出 CSV / Excel 文件
-          </span>
-          <span
-            v-for="fp in workspace.dataFilePaths"
-            :key="fp"
-            class="inline-flex items-center gap-1 rounded border border-slate-700/80 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-200"
-            :title="fp"
+          <!-- Shared Dictionaries / Generic Tables Slot -->
+          <div
+            class="lg:col-span-7 flex flex-wrap items-center gap-1.5 rounded-lg border px-3 py-2 transition-colors"
+            :class="
+              draggingSlot === 'DICT'
+                ? 'border-amber-400 bg-amber-500/10'
+                : 'border-slate-800 bg-slate-950/70'
+            "
+            @dragover.stop.prevent="draggingSlot = 'DICT'"
+            @dragleave.stop.prevent="draggingSlot = null"
+            @drop.stop.prevent="handleDropFor('DICT', $event)"
           >
-            <FileSpreadsheet class="h-3 w-3 text-emerald-400" />
-            <span class="max-w-44 truncate">{{ basename(fp) }}</span>
             <button
               type="button"
-              class="text-slate-400 hover:text-rose-300 cursor-pointer"
-              @click="workspace.removeDataFile(fp)"
+              class="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+              @click="handlePickDataFiles('DICT')"
             >
-              <X class="h-3 w-3" />
+              <FolderOpen class="h-3 w-3" />
+              <span>字典 / 公共表 ({{ workspace.dictFilePaths.length }})</span>
             </button>
-          </span>
+            <span v-if="workspace.dictFilePaths.length === 0" class="text-[11px] text-slate-500">
+              可拖入或选择类型/能力字典表
+            </span>
+            <span
+              v-for="fp in workspace.dictFilePaths"
+              :key="fp"
+              class="inline-flex items-center gap-1 rounded border border-amber-500/30 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-200"
+              :title="fp"
+            >
+              <FileSpreadsheet class="h-3 w-3 text-amber-400" />
+              <span class="max-w-40 truncate">{{ basename(fp) }}</span>
+              <button
+                type="button"
+                class="text-slate-400 hover:text-rose-300 cursor-pointer"
+                @click="workspace.removeDictFile(fp)"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </span>
+          </div>
+        </div>
+
+        <!-- Two Dedicated Platform Import Entry Points: ITBBU & SDR -->
+        <div class="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
+          <!-- ITBBU Data Entry -->
+          <div
+            class="lg:col-span-6 flex flex-wrap items-center gap-1.5 rounded-lg border px-3 py-2 transition-colors"
+            :class="
+              draggingSlot === 'ITBBU'
+                ? 'border-sky-400 bg-sky-500/15'
+                : 'border-sky-500/25 bg-slate-950/70'
+            "
+            @dragover.stop.prevent="draggingSlot = 'ITBBU'"
+            @dragleave.stop.prevent="draggingSlot = null"
+            @drop.stop.prevent="handleDropFor('ITBBU', $event)"
+          >
+            <button
+              type="button"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded border border-sky-500/45 bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
+              @click="handlePickDataFiles('ITBBU')"
+            >
+              <FolderOpen class="h-3 w-3" />
+              <span>ITBBU 数据 ({{ workspace.itbbuFilePaths.length }})</span>
+            </button>
+            <span v-if="workspace.itbbuFilePaths.length === 0" class="text-[11px] text-slate-500">
+              点击或拖入 ITBBU 导出表 (CSV / Excel)
+            </span>
+            <span
+              v-for="fp in workspace.itbbuFilePaths"
+              :key="fp"
+              class="inline-flex items-center gap-1 rounded border border-sky-500/30 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-200"
+              :title="fp"
+            >
+              <FileSpreadsheet class="h-3 w-3 text-sky-400" />
+              <span class="max-w-44 truncate">{{ basename(fp) }}</span>
+              <button
+                type="button"
+                class="text-slate-400 hover:text-rose-300 cursor-pointer"
+                @click="workspace.removeItbbuFile(fp)"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </span>
+          </div>
+
+          <!-- SDR Data Entry -->
+          <div
+            class="lg:col-span-6 flex flex-wrap items-center gap-1.5 rounded-lg border px-3 py-2 transition-colors"
+            :class="
+              draggingSlot === 'SDR'
+                ? 'border-violet-400 bg-violet-500/15'
+                : 'border-violet-500/25 bg-slate-950/70'
+            "
+            @dragover.stop.prevent="draggingSlot = 'SDR'"
+            @dragleave.stop.prevent="draggingSlot = null"
+            @drop.stop.prevent="handleDropFor('SDR', $event)"
+          >
+            <button
+              type="button"
+              class="inline-flex shrink-0 items-center gap-1.5 rounded border border-violet-500/45 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25 cursor-pointer"
+              @click="handlePickDataFiles('SDR')"
+            >
+              <FolderOpen class="h-3 w-3" />
+              <span>SDR 数据 ({{ workspace.sdrFilePaths.length }})</span>
+            </button>
+            <span v-if="workspace.sdrFilePaths.length === 0" class="text-[11px] text-slate-500">
+              点击或拖入 SDR 导出表 (CSV / Excel)
+            </span>
+            <span
+              v-for="fp in workspace.sdrFilePaths"
+              :key="fp"
+              class="inline-flex items-center gap-1 rounded border border-violet-500/30 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-200"
+              :title="fp"
+            >
+              <FileSpreadsheet class="h-3 w-3 text-violet-400" />
+              <span class="max-w-44 truncate">{{ basename(fp) }}</span>
+              <button
+                type="button"
+                class="text-slate-400 hover:text-rose-300 cursor-pointer"
+                @click="workspace.removeSdrFile(fp)"
+              >
+                <X class="h-3 w-3" />
+              </button>
+            </span>
+          </div>
         </div>
       </div>
     </section>

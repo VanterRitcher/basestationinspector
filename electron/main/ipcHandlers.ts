@@ -18,6 +18,7 @@ import type {
   NeTopologyPayload,
   PagedTableQuery,
   PagedTableResult,
+  PlatformKind,
   PreflightResult,
   SessionStatus,
 } from '@shared/types';
@@ -42,21 +43,32 @@ export function registerIpcHandlers(
   workerManager: WorkerManager,
   getMainWindow: () => BrowserWindow | null
 ): void {
-  ipcMain.handle(IPC_CHANNELS.PICK_DATA_FILES, async (): Promise<string[]> => {
-    const win = getMainWindow();
-    const options: Electron.OpenDialogOptions = {
-      title: '选择网管导出数据文件（支持多选 CSV / Excel）',
-      properties: ['openFile', 'multiSelections'],
-      filters: [
-        { name: '数据表文件 (CSV / Excel)', extensions: ['csv', 'xlsx', 'xls'] },
-        { name: '所有文件', extensions: ['*'] },
-      ],
-    };
-    const res = win
-      ? await dialog.showOpenDialog(win, options)
-      : await dialog.showOpenDialog(options);
-    return res.canceled ? [] : res.filePaths;
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.PICK_DATA_FILES,
+    async (_event, platform?: 'ITBBU' | 'SDR' | 'DICT'): Promise<string[]> => {
+      const win = getMainWindow();
+      const title =
+        platform === 'ITBBU'
+          ? '选择 ITBBU 网管导出数据文件（支持多选 CSV / Excel）'
+          : platform === 'SDR'
+            ? '选择 SDR 网管导出数据文件（支持多选 CSV / Excel）'
+            : platform === 'DICT'
+              ? '选择设备类型与能力字典表文件（支持多选 CSV / Excel）'
+              : '选择网管导出数据文件（支持多选 CSV / Excel）';
+      const options: Electron.OpenDialogOptions = {
+        title,
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+          { name: '数据表文件 (CSV / Excel)', extensions: ['csv', 'xlsx', 'xls'] },
+          { name: '所有文件', extensions: ['*'] },
+        ],
+      };
+      const res = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      return res.canceled ? [] : res.filePaths;
+    }
+  );
 
   ipcMain.handle(IPC_CHANNELS.PICK_SQL_FILE, async (): Promise<string | null> => {
     const win = getMainWindow();
@@ -118,7 +130,11 @@ export function registerIpcHandlers(
     IPC_CHANNELS.PREFLIGHT,
     async (
       _event,
-      params: { sqlPath: string; dataFilePaths: string[] }
+      params: {
+        sqlPath: string;
+        dataFilePaths: string[];
+        filePlatformHints?: Record<string, PlatformKind>;
+      }
     ): Promise<PreflightResult> => {
       return workerManager.call<PreflightResult>('preflight', params);
     }
@@ -138,7 +154,10 @@ export function registerIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.EXECUTE_MO_DISCOVERY,
-    async (_event, params: { dataFilePaths: string[] }): Promise<BuildSummary> => {
+    async (
+      _event,
+      params: { dataFilePaths: string[]; filePlatformHints?: Record<string, PlatformKind> }
+    ): Promise<BuildSummary> => {
       const summary = await workerManager.call<BuildSummary>('executeMoDiscovery', params);
       workerManager.setSessionId(summary.sessionId);
       return summary;

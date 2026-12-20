@@ -4,6 +4,7 @@ import type {
   MoInstancesQuery,
   NeListQuery,
   PagedTableQuery,
+  PlatformKind,
 } from '@shared/types';
 import { InMemoryDuckDBEngine } from './duckdbEngine';
 import { exportDatasetsToExcel } from './excelExporter';
@@ -13,11 +14,12 @@ const engine = new InMemoryDuckDBEngine();
 async function handleRequest(req: WorkerRequestMessage): Promise<unknown> {
   switch (req.method) {
     case 'preflight': {
-      const { sqlPath, dataFilePaths } = req.payload as {
+      const { sqlPath, dataFilePaths, filePlatformHints } = req.payload as {
         sqlPath: string;
         dataFilePaths: string[];
+        filePlatformHints?: Record<string, PlatformKind>;
       };
-      return engine.preflight(sqlPath, dataFilePaths);
+      return engine.preflight(sqlPath, dataFilePaths, filePlatformHints);
     }
     case 'executeBuild': {
       const { sqlPath, mappings } = req.payload as {
@@ -27,8 +29,11 @@ async function handleRequest(req: WorkerRequestMessage): Promise<unknown> {
       return engine.executeBuild(sqlPath, mappings);
     }
     case 'executeMoDiscovery': {
-      const { dataFilePaths } = req.payload as { dataFilePaths: string[] };
-      return engine.executeMoDiscovery(dataFilePaths);
+      const { dataFilePaths, filePlatformHints } = req.payload as {
+        dataFilePaths: string[];
+        filePlatformHints?: Record<string, PlatformKind>;
+      };
+      return engine.executeMoDiscovery(dataFilePaths, filePlatformHints);
     }
     case 'queryDataset': {
       return engine.queryDataset(req.payload as PagedTableQuery);

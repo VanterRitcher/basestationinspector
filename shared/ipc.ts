@@ -14,6 +14,7 @@ import type {
   NeTopologyPayload,
   PagedTableQuery,
   PagedTableResult,
+  PlatformKind,
   PreflightResult,
   SessionStatus,
 } from './types';
@@ -65,16 +66,23 @@ export interface WorkerResponseMessage {
 
 export interface BsiRendererApi {
   getPathForFile(file: File): string;
-  pickDataFiles(): Promise<string[]>;
+  pickDataFiles(platform?: 'ITBBU' | 'SDR' | 'DICT'): Promise<string[]>;
   pickSqlFile(): Promise<string | null>;
   pickRulePack(): Promise<string | null>;
   getExampleBundle(bundleId?: 'itbbu' | 'legacy'): Promise<ExampleBundleInfo>;
-  preflight(params: { sqlPath: string; dataFilePaths: string[] }): Promise<PreflightResult>;
+  preflight(params: {
+    sqlPath: string;
+    dataFilePaths: string[];
+    filePlatformHints?: Record<string, PlatformKind>;
+  }): Promise<PreflightResult>;
   executeBuild(params: {
     sqlPath: string;
     mappings: ConfirmedSourceMapping[];
   }): Promise<BuildSummary>;
-  executeMoDiscovery(params: { dataFilePaths: string[] }): Promise<BuildSummary>;
+  executeMoDiscovery(params: {
+    dataFilePaths: string[];
+    filePlatformHints?: Record<string, PlatformKind>;
+  }): Promise<BuildSummary>;
   queryDataset(query: PagedTableQuery): Promise<PagedTableResult>;
   queryNeList(query: NeListQuery): Promise<NeListResult>;
   queryNeTopology(neId: string): Promise<NeTopologyPayload>;

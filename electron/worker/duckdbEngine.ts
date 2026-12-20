@@ -170,6 +170,7 @@ export class InMemoryDuckDBEngine {
   private conn: DuckDBConnection | null = null;
   private sessionId: string | null = null;
   private cachedSheets = new Map<string, ParsedSheetData>();
+  private filePlatformHints: Record<string, PlatformKind> = {};
   private datasets = new Map<string, ResultDatasetMeta>();
   private moCatalog: MoCatalogEntry[] = [];
   private moTreeSummary: MoTreeSummaryNode[] = [];
@@ -193,6 +194,7 @@ export class InMemoryDuckDBEngine {
     this.instance = null;
     this.sessionId = null;
     this.cachedSheets.clear();
+    this.filePlatformHints = {};
     this.datasets.clear();
     this.moCatalog = [];
     this.moTreeSummary = [];
@@ -210,11 +212,16 @@ export class InMemoryDuckDBEngine {
     return this.conn;
   }
 
-  public preflight(sqlPath: string, dataFilePaths: string[]): PreflightResult {
+  public preflight(
+    sqlPath: string,
+    dataFilePaths: string[],
+    filePlatformHints?: Record<string, PlatformKind>
+  ): PreflightResult {
     this.cachedSheets.clear();
+    this.filePlatformHints = filePlatformHints ? { ...filePlatformHints } : {};
     const allParsedSheets: ParsedSheetData[] = [];
     for (const fp of dataFilePaths) {
-      const sheets = scanFileToCandidates(fp);
+      const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
       for (const item of sheets) {
         this.cachedSheets.set(item.candidate.id, item);
         allParsedSheets.push(item);
@@ -310,7 +317,7 @@ export class InMemoryDuckDBEngine {
         let sheetData = this.cachedSheets.get(cid);
         if (!sheetData) {
           const [filePath] = cid.split('::');
-          const rescanned = scanFileToCandidates(filePath);
+          const rescanned = scanFileToCandidates(filePath, this.filePlatformHints[filePath]);
           for (const s of rescanned) {
             this.cachedSheets.set(s.candidate.id, s);
           }
@@ -595,15 +602,19 @@ export class InMemoryDuckDBEngine {
   public async executeRulePack(
     packPath: string,
     confirmedMappings?: ConfirmedSourceMapping[],
-    dataFilePaths?: string[]
+    dataFilePaths?: string[],
+    filePlatformHints?: Record<string, PlatformKind>
   ): Promise<BuildSummary> {
     const startMs = Date.now();
     const pack = loadRulePack(packPath);
 
+    if (filePlatformHints) {
+      this.filePlatformHints = { ...filePlatformHints };
+    }
     if (dataFilePaths && dataFilePaths.length > 0) {
       this.cachedSheets.clear();
       for (const fp of dataFilePaths) {
-        const sheets = scanFileToCandidates(fp);
+        const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
         for (const item of sheets) {
           this.cachedSheets.set(item.candidate.id, item);
         }
@@ -903,16 +914,20 @@ export class InMemoryDuckDBEngine {
    * Scans all imported Excel/CSV files, parses `index` sheets for MOC routing,
    * auto-discovers unknown MO nodes & LDN references, and checks dangling references.
    */
-  public async executeMoDiscovery(dataFilePaths: string[]): Promise<BuildSummary> {
+  public async executeMoDiscovery(
+    dataFilePaths: string[],
+    filePlatformHints?: Record<string, PlatformKind>
+  ): Promise<BuildSummary> {
     if (!dataFilePaths || dataFilePaths.length === 0) {
       throw new Error('请至少导入一个网管导出 Excel / CSV 数据文件');
     }
 
     const startMs = Date.now();
     this.cachedSheets.clear();
+    this.filePlatformHints = filePlatformHints ? { ...filePlatformHints } : {};
     const allParsedSheets: ParsedSheetData[] = [];
     for (const fp of dataFilePaths) {
-      const sheets = scanFileToCandidates(fp);
+      const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
       for (const item of sheets) {
         this.cachedSheets.set(item.candidate.id, item);
         allParsedSheets.push(item);
