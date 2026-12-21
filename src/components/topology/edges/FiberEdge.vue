@@ -10,22 +10,30 @@ export interface FiberEdgeData {
   highlighted: boolean;
   dimmed: boolean;
   selected: boolean;
+  laneRatio?: number;
 }
 
 const props = defineProps<EdgeProps<FiberEdgeData>>();
 
-const pathData = computed(() =>
-  getSmoothStepPath({
+const pathData = computed(() => {
+  const spanX = props.targetX - props.sourceX;
+  const centerX =
+    spanX > 56 && typeof props.data?.laneRatio === 'number'
+      ? props.sourceX + spanX * props.data.laneRatio
+      : undefined;
+
+  return getSmoothStepPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
     sourcePosition: props.sourcePosition,
     targetX: props.targetX,
     targetY: props.targetY,
     targetPosition: props.targetPosition,
-    borderRadius: 12,
-    offset: 28,
-  })
-);
+    borderRadius: 10,
+    centerX,
+    offset: 20,
+  });
+});
 
 const hasError = computed(() =>
   (props.data?.fiber.alerts ?? []).some((a) => a.level === 'ERROR')

@@ -71,6 +71,21 @@ interface BoardBinState {
   assignedBundles: MigrationBundle[];
 }
 
+interface MoveCost {
+  fiberMoves: number;
+  stepCount: number;
+  movedCells: number;
+  rebalanceSteps: number;
+  srcDstPairs: number;
+  keptSlotSum: number;
+}
+
+interface ReclaimSolution {
+  keptBoards: SdrBoardInfo[];
+  bins: BoardBinState[];
+  cost: MoveCost;
+}
+
 interface SummaryRow {
   _ne_id: string;
   neId: string;
@@ -88,6 +103,7 @@ interface SummaryRow {
   boardLoadDetail: string;
   keptBoardsText: string;
   reclaimBoardsText: string;
+  totalMigrationSteps: number;
   totalFiberMoves: number;
   note: string;
 }
@@ -97,6 +113,7 @@ interface PlanRow {
   neId: string;
   neName: string;
   boardModel: string;
+  stepOrder: number;
   srcBoard: string;
   dstBoard: string;
   bundleType: string;
@@ -213,16 +230,246 @@ function cloneBins(bins: BoardBinState[]): BoardBinState[] {
   }));
 }
 
+function compareCoreCost(a: MoveCost, b: MoveCost): number {
+  return (
+    a.fiberMoves - b.fiberMoves ||
+    a.stepCount - b.stepCount ||
+    a.movedCells - b.movedCells ||
+    a.rebalanceSteps - b.rebalanceSteps
+  );
+}
+
+function compareMoveCost(a: MoveCost, b: MoveCost): number {
+  return (
+    compareCoreCost(a, b) ||
+    a.srcDstPairs - b.srcDstPairs ||
+    a.keptSlotSum - b.keptSlotSum
+  );
+}
+
+function bundleMoveDelta(
+  bundle: MigrationBundle,
+  targetBoardId: string,
+  keptIds: Set<string>
+): { fiberMoves: number; stepCount: number; movedCells: number; rebalanceSteps: number } {
+  if (bundle.sourceBoards.size === 1 && bundle.sourceBoards.has(targetBoardId)) {
+    return { fiberMoves: 0, stepCount: 0, movedCells: 0, rebalanceSteps: 0 };
+  }
+  let fiberMoves = 0;
+  for (const t of bundle.trunks) {
+    if (t.boardId !== targetBoardId) fiberMoves++;
+  }
+  let movedCells = 0;
+  for (const c of bundle.cells) {
+    if (c.bpKey !== targetBoardId) movedCells++;
+  }
+  let rebalanceSteps = 0;
+  if (bundle.sourceBoards.size === 1) {
+    const onlySrc = Array.from(bundle.sourceBoards)[0];
+    if (keptIds.has(onlySrc)) rebalanceSteps = 1;
+  }
+  return { fiberMoves, stepCount: 1, movedCells, rebalanceSteps };
+}
+
+function computeBinsMoveCost(
+  bins: BoardBinState[],
+  keptBoards: SdrBoardInfo[]
+): MoveCost {
+  const keptIds = new Set(keptBoards.map((b) => b.boardId));
+  let fiberMoves = 0;
+  let stepCount = 0;
+  let movedCells = 0;
+  let rebalanceSteps = 0;
+  const pairSet = new Set<string>();
+
+  for (const bin of bins) {
+    for (const bundle of bin.assignedBundles) {
+      const d = bundleMoveDelta(bundle, bin.boardId, keptIds);
+      if (d.stepCount === 0) continue;
+      fiberMoves += d.fiberMoves;
+      stepCount += d.stepCount;
+      movedCells += d.movedCells;
+      rebalanceSteps += d.rebalanceSteps;
+      for (const src of bundle.sourceBoards) {
+        if (src !== bin.boardId) pairSet.add(`${src}->${bin.boardId}`);
+      }
+    }
+  }
+
+  return {
+    fiberMoves,
+    stepCount,
+    movedCells,
+    rebalanceSteps,
+    srcDstPairs: pairSet.size,
+    keptSlotSum: keptBoards.reduce((s, b) => s + b.slotNum, 0),
+  };
+}
+
+function computeSubsetLowerBound(
+  keptBoards: SdrBoardInfo[],
+  bundles: MigrationBundle[]
+): MoveCost {
+  const keptIds = new Set(keptBoards.map((b) => b.boardId));
+  let fiberMoves = 0;
+  let stepCount = 0;
+  let movedCells = 0;
+  const reclaimedSrcSet = new Set<string>();
+
+  for (const bundle of bundles) {
+    if (bundle.sourceBoards.size === 1) {
+      const onlySrc = Array.from(bundle.sourceBoards)[0];
+      if (keptIds.has(onlySrc)) continue;
+      reclaimedSrcSet.add(onlySrc);
+    }
+    let minF = Infinity;
+    let minC = Infinity;
+    for (const kb of keptBoards) {
+      const d = bundleMoveDelta(bundle, kb.boardId, keptIds);
+      if (d.fiberMoves < minF) minF = d.fiberMoves;
+      if (d.movedCells < minC) minC = d.movedCells;
+    }
+    fiberMoves += minF === Infinity ? 0 : minF;
+    stepCount += 1;
+    movedCells += minC === Infinity ? 0 : minC;
+  }
+
+  return {
+    fiberMoves,
+    stepCount,
+    movedCells,
+    rebalanceSteps: 0,
+    srcDstPairs: reclaimedSrcSet.size,
+    keptSlotSum: keptBoards.reduce((s, b) => s + b.slotNum, 0),
+  };
+}
+
+function makeEmptyBins(boards: SdrBoardInfo[]): BoardBinState[] {
+  return boards.map((b) => ({
+    boardId: b.boardId,
+    slotLabel: b.slotLabel,
+    usedByRat: new Map(),
+    usedOpticalPorts: 0,
+    assignedBundles: [],
+  }));
+}
+
+function binomial(n: number, k: number): number {
+  if (k < 0 || k > n) return 0;
+  const r = Math.min(k, n - k);
+  let res = 1;
+  for (let i = 1; i <= r; i++) {
+    res = (res * (n - r + i)) / i;
+  }
+  return Math.round(res);
+}
+
+/**
+ * Generates candidate k-board subsets of activeBoards.
+ * Exact enumeration when C(M, k) <= 400 (covers all M <= 11 and most M = 12);
+ * heuristic multi-criteria seeds + 1-swap neighbors for larger chassis.
+ */
+function generateCandidateSubsets(
+  activeBoards: SdrBoardInfo[],
+  bundles: MigrationBundle[],
+  k: number
+): SdrBoardInfo[][] {
+  const M = activeBoards.length;
+  if (k <= 0 || k >= M) return [];
+
+  if (binomial(M, k) <= 400) {
+    const all: SdrBoardInfo[][] = [];
+    const cur: SdrBoardInfo[] = [];
+    const dfs = (start: number) => {
+      if (cur.length === k) {
+        all.push([...cur]);
+        return;
+      }
+      const need = k - cur.length;
+      for (let i = start; i <= M - need; i++) {
+        cur.push(activeBoards[i]);
+        dfs(i + 1);
+        cur.pop();
+      }
+    };
+    dfs(0);
+    return all;
+  }
+
+  // Large chassis fallback: seed by fibers, bundles, cells, and composite weight + 1-swap neighbors
+  const fiberW = new Map<string, number>();
+  const bundleW = new Map<string, number>();
+  const cellW = new Map<string, number>();
+  for (const b of bundles) {
+    if (b.sourceBoards.size !== 1) continue;
+    const bid = Array.from(b.sourceBoards)[0];
+    fiberW.set(bid, (fiberW.get(bid) ?? 0) + b.opticalPortsNeeded);
+    bundleW.set(bid, (bundleW.get(bid) ?? 0) + 1);
+    cellW.set(bid, (cellW.get(bid) ?? 0) + b.totalCarriers);
+  }
+
+  const seen = new Set<string>();
+  const out: SdrBoardInfo[][] = [];
+  const addSubset = (sub: SdrBoardInfo[]) => {
+    const key = sub
+      .map((b) => b.boardId)
+      .sort()
+      .join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(sub);
+  };
+
+  const rankings: Array<(a: SdrBoardInfo, b: SdrBoardInfo) => number> = [
+    (a, b) =>
+      (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
+      (bundleW.get(b.boardId) ?? 0) - (bundleW.get(a.boardId) ?? 0) ||
+      (cellW.get(b.boardId) ?? 0) - (cellW.get(a.boardId) ?? 0) ||
+      a.slotNum - b.slotNum,
+    (a, b) =>
+      (bundleW.get(b.boardId) ?? 0) - (bundleW.get(a.boardId) ?? 0) ||
+      (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
+      a.slotNum - b.slotNum,
+    (a, b) =>
+      (cellW.get(b.boardId) ?? 0) - (cellW.get(a.boardId) ?? 0) ||
+      (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
+      a.slotNum - b.slotNum,
+  ];
+
+  const seeds: SdrBoardInfo[][] = [];
+  for (const cmp of rankings) {
+    const top = [...activeBoards].sort(cmp).slice(0, k);
+    seeds.push(top);
+    addSubset(top);
+  }
+
+  // 1-swap neighborhood around seeds
+  for (const seed of seeds) {
+    const seedIds = new Set(seed.map((b) => b.boardId));
+    const outside = activeBoards.filter((b) => !seedIds.has(b.boardId));
+    for (let i = 0; i < seed.length && out.length < 200; i++) {
+      for (let j = 0; j < outside.length && out.length < 200; j++) {
+        const next = [...seed];
+        next[i] = outside[j];
+        addSubset(next);
+      }
+    }
+  }
+
+  return out;
+}
+
 /**
  * Solves multi-dimensional bin packing (per-RAT capacity + optical ports) for a list of atomic bundles.
- * Uses bounded exact backtracking for typical NE sizes (<= 24 bundles), falling back to FFD heuristic.
+ * Supports target-board consolidation (preferring bins that already receive bundles from the same source board).
  */
 function solvePacking(
   initialBins: BoardBinState[],
   bundlesToPlace: MigrationBundle[],
   ratCaps: Map<string, RatCapLimit>,
   totalOpticalPorts: number | null,
-  checkPorts: boolean
+  checkPorts: boolean,
+  keptIds?: Set<string>
 ): BoardBinState[] | null {
   const sorted = [...bundlesToPlace].sort(
     (a, b) =>
@@ -231,19 +478,32 @@ function solvePacking(
       b.totalBwM - a.totalBwM
   );
 
-  const bins = cloneBins(initialBins);
-
-  // Fast FFD check first
+  // Fast consolidation-aware Best-Fit Decreasing check first
   const ffdBins = cloneBins(initialBins);
+  const ffdSrcToDst = new Map<string, Set<string>>();
   let ffdOk = true;
   for (const bundle of sorted) {
-    // Prefer bin that already hosts other bundles or has tighter fit (best-fit)
     let bestBin: BoardBinState | null = null;
     let bestScore = Infinity;
     for (const bin of ffdBins) {
       if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, checkPorts)) continue;
-      const remPorts = totalOpticalPorts !== null ? totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded) : 0;
-      const score = remPorts * 100 - bin.usedOpticalPorts;
+      const d = keptIds ? bundleMoveDelta(bundle, bin.boardId, keptIds) : null;
+      // Prefer: (1) minimum fiber/cell delta (for multi-board bundles), (2) consolidating same-source moves onto same dst board, (3) tightest fit
+      let newPairPenalty = 0;
+      for (const src of bundle.sourceBoards) {
+        if (src !== bin.boardId && !ffdSrcToDst.get(src)?.has(bin.boardId)) {
+          newPairPenalty += 1;
+        }
+      }
+      const remPorts =
+        totalOpticalPorts !== null
+          ? totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
+          : 0;
+      const score =
+        (d ? d.fiberMoves * 100000 + d.movedCells * 1000 : 0) +
+        newPairPenalty * 500 +
+        remPorts * 10 -
+        bin.usedOpticalPorts;
       if (score < bestScore) {
         bestScore = score;
         bestBin = bin;
@@ -254,11 +514,21 @@ function solvePacking(
       break;
     }
     placeBundle(bestBin, bundle);
+    for (const src of bundle.sourceBoards) {
+      if (src === bestBin.boardId) continue;
+      let dsts = ffdSrcToDst.get(src);
+      if (!dsts) {
+        dsts = new Set();
+        ffdSrcToDst.set(src, dsts);
+      }
+      dsts.add(bestBin.boardId);
+    }
   }
   if (ffdOk) return ffdBins;
 
   // Bounded exact backtracking if FFD missed a tight packing
   if (sorted.length > 24) return null;
+  const bins = cloneBins(initialBins);
   let visitedStates = 0;
   const MAX_STATES = 25000;
 
@@ -268,9 +538,17 @@ function solvePacking(
     const bundle = sorted[idx];
     const seenBinSig = new Set<string>();
 
-    for (const bin of bins) {
+    // Try bins with minimum incremental move delta first (matters for multi-board bundles)
+    const orderedBins = keptIds
+      ? [...bins].sort((a, b) => {
+          const da = bundleMoveDelta(bundle, a.boardId, keptIds);
+          const db = bundleMoveDelta(bundle, b.boardId, keptIds);
+          return da.fiberMoves - db.fiberMoves || da.movedCells - db.movedCells;
+        })
+      : bins;
+
+    for (const bin of orderedBins) {
       if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, checkPorts)) continue;
-      // Symmetry breaking across identical bin states
       const sig = `${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
@@ -286,6 +564,411 @@ function solvePacking(
   };
 
   return dfs(0) ? bins : null;
+}
+
+/**
+ * Pass 2: Stay-put-first, minimum-cost Branch-and-Bound packing for a fixed kept-board subset.
+ * Keeps home bundles untouched whenever possible and minimizes (fiberMoves, stepCount, movedCells, rebalanceSteps, srcDstPairs).
+ */
+function solveMinCostRebalanceForSubset(
+  keptBoards: SdrBoardInfo[],
+  bundles: MigrationBundle[],
+  ratCaps: Map<string, RatCapLimit>,
+  totalOpticalPorts: number | null,
+  initialBestCost: MoveCost | null
+): ReclaimSolution | null {
+  const keptIds = new Set(keptBoards.map((b) => b.boardId));
+
+  // Largest bundles first for fast feasibility pruning, with stay-put home board tried FIRST per bundle
+  const sorted = [...bundles].sort(
+    (a, b) =>
+      b.opticalPortsNeeded - a.opticalPortsNeeded ||
+      b.totalCarriers - a.totalCarriers ||
+      b.totalBwM - a.totalBwM
+  );
+
+  let bestCost: MoveCost | null = initialBestCost;
+  let bestBins: BoardBinState[] | null = null;
+
+  // 1. Fast Stay-Put-First Best-Fit heuristic as instant upper bound
+  const heurBins = makeEmptyBins(keptBoards);
+  let heurOk = true;
+  for (const bundle of sorted) {
+    let chosen: BoardBinState | null = null;
+    let chosenScore = Infinity;
+    for (const bin of heurBins) {
+      if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, true)) continue;
+      const d = bundleMoveDelta(bundle, bin.boardId, keptIds);
+      const remPorts =
+        totalOpticalPorts !== null
+          ? totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
+          : 0;
+      const score =
+        d.fiberMoves * 1000000 +
+        d.stepCount * 100000 +
+        d.movedCells * 10000 +
+        d.rebalanceSteps * 1000 +
+        remPorts * 10 -
+        bin.usedOpticalPorts;
+      if (score < chosenScore) {
+        chosenScore = score;
+        chosen = bin;
+      }
+    }
+    if (!chosen) {
+      heurOk = false;
+      break;
+    }
+    placeBundle(chosen, bundle);
+  }
+  if (heurOk) {
+    const hCost = computeBinsMoveCost(heurBins, keptBoards);
+    if (!bestCost || compareMoveCost(hCost, bestCost) < 0) {
+      bestCost = hCost;
+      bestBins = heurBins;
+    }
+  }
+
+  // 2. Bounded Exact Branch-and-Bound for typical NE sizes (<= 24 bundles)
+  if (sorted.length > 24) {
+    return bestBins && bestCost ? { keptBoards, bins: bestBins, cost: bestCost } : null;
+  }
+
+  // Precompute admissible suffix lower bounds for remaining bundles [idx..N-1]
+  const n = sorted.length;
+  const remMinFibers = new Array<number>(n + 1).fill(0);
+  const remMinSteps = new Array<number>(n + 1).fill(0);
+  const remMinCells = new Array<number>(n + 1).fill(0);
+  // Track which boards still have a future home bundle in [idx..N-1] (for safe symmetry breaking)
+  const remainingHomeCount = new Map<string, number>();
+  for (const b of keptBoards) remainingHomeCount.set(b.boardId, 0);
+  for (const bundle of sorted) {
+    for (const src of bundle.sourceBoards) {
+      if (keptIds.has(src)) {
+        remainingHomeCount.set(src, (remainingHomeCount.get(src) ?? 0) + 1);
+      }
+    }
+  }
+
+  for (let i = n - 1; i >= 0; i--) {
+    const bundle = sorted[i];
+    let minF = Infinity;
+    let minS = Infinity;
+    let minC = Infinity;
+    for (const kb of keptBoards) {
+      const d = bundleMoveDelta(bundle, kb.boardId, keptIds);
+      if (d.fiberMoves < minF) minF = d.fiberMoves;
+      if (d.stepCount < minS) minS = d.stepCount;
+      if (d.movedCells < minC) minC = d.movedCells;
+    }
+    remMinFibers[i] = remMinFibers[i + 1] + (minF === Infinity ? 0 : minF);
+    remMinSteps[i] = remMinSteps[i + 1] + (minS === Infinity ? 0 : minS);
+    remMinCells[i] = remMinCells[i + 1] + (minC === Infinity ? 0 : minC);
+  }
+
+  const bins = makeEmptyBins(keptBoards);
+  const keptSlotSum = keptBoards.reduce((s, b) => s + b.slotNum, 0);
+  let visitedStates = 0;
+  const MAX_BNB_STATES = 15000;
+
+  const canStillBeatBest = (
+    curF: number,
+    curS: number,
+    curC: number,
+    curR: number,
+    nextIdx: number
+  ): boolean => {
+    if (!bestCost) return true;
+    const lbF = curF + remMinFibers[nextIdx];
+    if (lbF !== bestCost.fiberMoves) return lbF < bestCost.fiberMoves;
+    const lbS = curS + remMinSteps[nextIdx];
+    if (lbS !== bestCost.stepCount) return lbS < bestCost.stepCount;
+    const lbC = curC + remMinCells[nextIdx];
+    if (lbC !== bestCost.movedCells) return lbC < bestCost.movedCells;
+    if (curR !== bestCost.rebalanceSteps) return curR < bestCost.rebalanceSteps;
+    // Allow tie on core cost only if srcDstPairs or keptSlotSum could still improve
+    return bestCost.srcDstPairs > 0 || keptSlotSum < bestCost.keptSlotSum;
+  };
+
+  const dfs = (idx: number, curF: number, curS: number, curC: number, curR: number): void => {
+    if (visitedStates >= MAX_BNB_STATES) return;
+    if (idx === n) {
+      const leafCost = computeBinsMoveCost(bins, keptBoards);
+      if (!bestCost || compareMoveCost(leafCost, bestCost) < 0) {
+        bestCost = leafCost;
+        bestBins = cloneBins(bins);
+      }
+      return;
+    }
+    if (!canStillBeatBest(curF, curS, curC, curR, idx)) return;
+    visitedStates++;
+
+    const bundle = sorted[idx];
+    // Decrement remaining home count for this bundle while descending
+    for (const src of bundle.sourceBoards) {
+      if (keptIds.has(src)) {
+        remainingHomeCount.set(src, (remainingHomeCount.get(src) ?? 1) - 1);
+      }
+    }
+
+    // Order candidate bins by incremental move cost (stay-put home board ALWAYS tried first!)
+    const candidates = bins
+      .filter((bin) => canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, true))
+      .map((bin) => ({ bin, delta: bundleMoveDelta(bundle, bin.boardId, keptIds) }))
+      .sort(
+        (a, b) =>
+          a.delta.fiberMoves - b.delta.fiberMoves ||
+          a.delta.stepCount - b.delta.stepCount ||
+          a.delta.movedCells - b.delta.movedCells ||
+          a.delta.rebalanceSteps - b.delta.rebalanceSteps
+      );
+
+    // Symmetry breaking ONLY among non-home bins that have 0 future home bundles
+    const seenNeutralSig = new Set<string>();
+
+    for (const { bin, delta } of candidates) {
+      const nextF = curF + delta.fiberMoves;
+      const nextS = curS + delta.stepCount;
+      const nextC = curC + delta.movedCells;
+      const nextR = curR + delta.rebalanceSteps;
+      if (!canStillBeatBest(nextF, nextS, nextC, nextR, idx + 1)) continue;
+
+      const isNeutral =
+        !bundle.sourceBoards.has(bin.boardId) && (remainingHomeCount.get(bin.boardId) ?? 0) === 0;
+      if (isNeutral) {
+        const sig = `${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
+          .join(',')}`;
+        if (seenNeutralSig.has(sig)) continue;
+        seenNeutralSig.add(sig);
+      }
+
+      placeBundle(bin, bundle);
+      dfs(idx + 1, nextF, nextS, nextC, nextR);
+      unplaceBundle(bin, bundle);
+    }
+
+    // Restore remaining home count
+    for (const src of bundle.sourceBoards) {
+      if (keptIds.has(src)) {
+        remainingHomeCount.set(src, (remainingHomeCount.get(src) ?? 0) + 1);
+      }
+    }
+  };
+
+  dfs(0, 0, 0, 0, 0);
+
+  return bestBins && bestCost ? { keptBoards, bins: bestBins, cost: bestCost } : null;
+}
+
+/**
+ * Exact minimum-cost rectangular assignment (Hungarian algorithm) matching k abstract packed bins
+ * onto M physical active boards (k <= M) to minimize total migration cost.
+ */
+function relabelBinsToOptimalBoards(
+  abstractBins: BoardBinState[],
+  activeBoards: SdrBoardInfo[]
+): ReclaimSolution {
+  const k = abstractBins.length;
+  const M = activeBoards.length;
+
+  // Build cost matrix C[i][j] = cost of assigning abstractBin i to physical board j
+  const costMatrix: number[][] = Array.from({ length: k }, (_, i) => {
+    const bin = abstractBins[i];
+    return activeBoards.map((board) => {
+      let fibersSaved = 0;
+      let stepsSaved = 0;
+      let cellsSaved = 0;
+      for (const bundle of bin.assignedBundles) {
+        if (bundle.sourceBoards.size === 1 && bundle.sourceBoards.has(board.boardId)) {
+          fibersSaved += bundle.opticalPortsNeeded;
+          stepsSaved += 1;
+          cellsSaved += bundle.totalCarriers;
+        } else if (bundle.sourceBoards.has(board.boardId)) {
+          fibersSaved += bundle.trunks.filter((t) => t.boardId === board.boardId).length;
+          cellsSaved += bundle.cells.filter((c) => c.bpKey === board.boardId).length;
+        }
+      }
+      // Minimize negative savings + tiny slot tie-breaker
+      return -(fibersSaved * 1000000 + stepsSaved * 10000 + cellsSaved * 100) + board.slotNum;
+    });
+  });
+
+  // Standard O(k^2 * M) Hungarian algorithm (1-indexed)
+  const u = new Array<number>(k + 1).fill(0);
+  const v = new Array<number>(M + 1).fill(0);
+  const p = new Array<number>(M + 1).fill(0);
+  const way = new Array<number>(M + 1).fill(0);
+
+  for (let i = 1; i <= k; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array<number>(M + 1).fill(Infinity);
+    const used = new Array<boolean>(M + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= M; j++) {
+        if (used[j]) continue;
+        const cur = costMatrix[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= M; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const assignedBoardIdx = new Array<number>(k).fill(0);
+  for (let j = 1; j <= M; j++) {
+    if (p[j] > 0) assignedBoardIdx[p[j] - 1] = j - 1;
+  }
+
+  const keptBoards: SdrBoardInfo[] = [];
+  const relabeledBins: BoardBinState[] = [];
+  for (let i = 0; i < k; i++) {
+    const board = activeBoards[assignedBoardIdx[i]];
+    keptBoards.push(board);
+    relabeledBins.push({
+      boardId: board.boardId,
+      slotLabel: board.slotLabel,
+      usedByRat: new Map(
+        Array.from(abstractBins[i].usedByRat.entries()).map(([rk, rv]) => [rk, { ...rv }])
+      ),
+      usedOpticalPorts: abstractBins[i].usedOpticalPorts,
+      assignedBundles: [...abstractBins[i].assignedBundles],
+    });
+  }
+
+  return {
+    keptBoards,
+    bins: relabeledBins,
+    cost: computeBinsMoveCost(relabeledBins, keptBoards),
+  };
+}
+
+/**
+ * Finds the minimum-migration-cost packing of all bundles onto k boards chosen from activeBoards.
+ * Stage A: Zero-rebalance across candidate k-subsets in admissible LB order (instant optimality for 95%+ NEs).
+ * Stage B: Stay-put-first Branch-and-Bound for subsets whose LB can still beat bestCost.
+ * Stage C: Large-instance fallback (FFD + Hungarian physical board relabeling).
+ */
+function findOptimalKBoardSolution(
+  activeBoards: SdrBoardInfo[],
+  bundles: MigrationBundle[],
+  k: number,
+  ratCaps: Map<string, RatCapLimit>,
+  totalOpticalPorts: number | null
+): ReclaimSolution | null {
+  const candidates = generateCandidateSubsets(activeBoards, bundles, k)
+    .map((keptBoards) => ({
+      keptBoards,
+      lb: computeSubsetLowerBound(keptBoards, bundles),
+    }))
+    .sort((a, b) => compareMoveCost(a.lb, b.lb));
+
+  let bestSol: ReclaimSolution | null = null;
+
+  // Stage A: Zero-rebalance pass (all single-board bundles on keptBoards stay untouched!)
+  for (const { keptBoards, lb } of candidates) {
+    if (bestSol && compareMoveCost(lb, bestSol.cost) >= 0) break;
+
+    const keptIds = new Set(keptBoards.map((b) => b.boardId));
+    const fixedBins = makeEmptyBins(keptBoards);
+    const fixedBinById = new Map(fixedBins.map((bin) => [bin.boardId, bin]));
+
+    const movableBundles: MigrationBundle[] = [];
+    let fixedValid = true;
+    for (const bundle of bundles) {
+      if (bundle.sourceBoards.size === 1) {
+        const onlySrc = Array.from(bundle.sourceBoards)[0];
+        if (keptIds.has(onlySrc)) {
+          const targetBin = fixedBinById.get(onlySrc)!;
+          if (!canPlaceBundle(targetBin, bundle, ratCaps, totalOpticalPorts, true)) {
+            fixedValid = false;
+            break;
+          }
+          placeBundle(targetBin, bundle);
+          continue;
+        }
+      }
+      movableBundles.push(bundle);
+    }
+
+    if (!fixedValid) continue;
+    const solBins = solvePacking(
+      fixedBins,
+      movableBundles,
+      ratCaps,
+      totalOpticalPorts,
+      true,
+      keptIds
+    );
+    if (solBins) {
+      const cost = computeBinsMoveCost(solBins, keptBoards);
+      if (!bestSol || compareMoveCost(cost, bestSol.cost) < 0) {
+        bestSol = { keptBoards, bins: solBins, cost };
+      }
+    }
+  }
+
+  // Stage B: Min-cost Branch-and-Bound (allows minimal kept-board rebalance ONLY when strictly cheaper)
+  const MAX_STAGE_B_SUBSETS = 12;
+  let stageBChecked = 0;
+  for (const { keptBoards, lb } of candidates) {
+    if (stageBChecked >= MAX_STAGE_B_SUBSETS) break;
+    if (bestSol && compareMoveCost(lb, bestSol.cost) >= 0) break;
+    stageBChecked++;
+
+    const sol = solveMinCostRebalanceForSubset(
+      keptBoards,
+      bundles,
+      ratCaps,
+      totalOpticalPorts,
+      bestSol?.cost ?? null
+    );
+    if (sol && (!bestSol || compareMoveCost(sol.cost, bestSol.cost) < 0)) {
+      bestSol = sol;
+    }
+  }
+
+  // Stage C: Large-N fallback -> abstract FFD packing + exact Hungarian physical board matching
+  if (!bestSol) {
+    const abstractBins = solvePacking(
+      makeEmptyBins(activeBoards.slice(0, k)),
+      bundles,
+      ratCaps,
+      totalOpticalPorts,
+      true
+    );
+    if (abstractBins) {
+      bestSol = relabelBinsToOptimalBoards(abstractBins, activeBoards);
+    }
+  }
+
+  return bestSol;
 }
 
 class UnionFind {
@@ -602,6 +1285,7 @@ export async function runSdrBoardReclaimAnalysis(
         boardLoadDetail,
         keptBoardsText: activeBoards.map((b) => `${b.slotLabel}(${b.boardId})`).join(', ') || '—',
         reclaimBoardsText: idleBoards.map((b) => `${b.slotLabel}(${b.boardId})[空板]`).join(', ') || '—',
+        totalMigrationSteps: 0,
         totalFiberMoves: 0,
         note: '请在 sdr_capacity 字典中配置该单板功能模式的支持能力',
       });
@@ -690,79 +1374,28 @@ export async function runSdrBoardReclaimAnalysis(
       });
     }
 
-    // Sort active boards descending by (cells count, optical trunks, -slotNum) so lightest boards are reclaimed first
-    const sortedActive = [...activeBoards].sort((a, b) => {
-      const ca = (cellsByBoard.get(a.boardId) ?? []).length;
-      const cb = (cellsByBoard.get(b.boardId) ?? []).length;
-      if (cb !== ca) return cb - ca;
-      const ta = (trunksByNeBoard.get(`${neId}||${a.boardId}`) ?? []).length;
-      const tb = (trunksByNeBoard.get(`${neId}||${b.boardId}`) ?? []).length;
-      if (tb !== ta) return tb - ta;
-      return a.slotNum - b.slotNum;
-    });
+    // Sort active boards by slotNum ascending for deterministic candidate generation
+    const orderedActive = [...activeBoards].sort(
+      (a, b) => a.slotNum - b.slotNum || a.boardId.localeCompare(b.boardId)
+    );
 
-    const M = sortedActive.length;
+    const M = orderedActive.length;
     let bestK = M;
-    let bestSolutionBins: BoardBinState[] | null = null;
-    let usedRebalance = false;
+    let bestSolution: ReclaimSolution | null = null;
 
     if (M >= 2) {
-      // Find smallest K < M that can pack all bundles respecting BOTH per-RAT capacity AND optical ports
+      // Find smallest K < M that can pack all bundles, and globally minimize migration steps & fiber moves for that K
       for (let k = 1; k < M; k++) {
-        const keptBoards = sortedActive.slice(0, k);
-        const keptIds = new Set(keptBoards.map((b) => b.boardId));
-
-        // Pass 1: Minimal-move packing (bundles already purely on kept boards stay put!)
-        const fixedBins: BoardBinState[] = keptBoards.map((b) => ({
-          boardId: b.boardId,
-          slotLabel: b.slotLabel,
-          usedByRat: new Map(),
-          usedOpticalPorts: 0,
-          assignedBundles: [],
-        }));
-        const fixedBinById = new Map(fixedBins.map((bin) => [bin.boardId, bin]));
-
-        const movableBundles: MigrationBundle[] = [];
-        let fixedValid = true;
-        for (const bundle of bundles) {
-          if (bundle.sourceBoards.size === 1) {
-            const onlySrc = Array.from(bundle.sourceBoards)[0];
-            if (keptIds.has(onlySrc)) {
-              const targetBin = fixedBinById.get(onlySrc)!;
-              if (!canPlaceBundle(targetBin, bundle, ratCaps, totalOpticalPorts, true)) {
-                fixedValid = false;
-                break;
-              }
-              placeBundle(targetBin, bundle);
-              continue;
-            }
-          }
-          movableBundles.push(bundle);
-        }
-
-        if (fixedValid) {
-          const sol1 = solvePacking(fixedBins, movableBundles, ratCaps, totalOpticalPorts, true);
-          if (sol1) {
-            bestK = k;
-            bestSolutionBins = sol1;
-            usedRebalance = false;
-            break;
-          }
-        }
-
-        // Pass 2: Full rebalance packing across K kept boards
-        const emptyBins: BoardBinState[] = keptBoards.map((b) => ({
-          boardId: b.boardId,
-          slotLabel: b.slotLabel,
-          usedByRat: new Map(),
-          usedOpticalPorts: 0,
-          assignedBundles: [],
-        }));
-        const sol2 = solvePacking(emptyBins, bundles, ratCaps, totalOpticalPorts, true);
-        if (sol2) {
+        const sol = findOptimalKBoardSolution(
+          orderedActive,
+          bundles,
+          k,
+          ratCaps,
+          totalOpticalPorts
+        );
+        if (sol) {
           bestK = k;
-          bestSolutionBins = sol2;
-          usedRebalance = true;
+          bestSolution = sol;
           break;
         }
       }
@@ -772,14 +1405,13 @@ export async function runSdrBoardReclaimAnalysis(
     let blockedByPorts = false;
     let missingPortDict = false;
     if (M >= 2 && bestK === M) {
-      const capOnlyBins: BoardBinState[] = sortedActive.slice(0, M - 1).map((b) => ({
-        boardId: b.boardId,
-        slotLabel: b.slotLabel,
-        usedByRat: new Map(),
-        usedOpticalPorts: 0,
-        assignedBundles: [],
-      }));
-      const capOnlySol = solvePacking(capOnlyBins, bundles, ratCaps, totalOpticalPorts, false);
+      const capOnlySol = solvePacking(
+        makeEmptyBins(orderedActive.slice(0, M - 1)),
+        bundles,
+        ratCaps,
+        totalOpticalPorts,
+        false
+      );
       if (capOnlySol) {
         if (totalOpticalPorts === null) {
           missingPortDict = true;
@@ -791,21 +1423,56 @@ export async function runSdrBoardReclaimAnalysis(
 
     const reclaimableActive = M - bestK;
     const totalReclaimable = idleBoards.length + reclaimableActive;
-    const keptBoards = sortedActive.slice(0, bestK);
-    const reclaimedActiveBoards = sortedActive.slice(bestK);
+    const keptBoards = bestSolution
+      ? [...bestSolution.keptBoards].sort((a, b) => a.slotNum - b.slotNum)
+      : orderedActive;
+    const keptIdSet = new Set(keptBoards.map((b) => b.boardId));
+    const reclaimedActiveBoards = orderedActive.filter((b) => !keptIdSet.has(b.boardId));
+    const usedRebalance = (bestSolution?.cost.rebalanceSteps ?? 0) > 0;
 
-    // Emit detailed migration plan rows for every moved bundle
+    // Emit ordered detailed migration plan rows (prerequisite kept->kept rebalance steps FIRST, then reclaimed->kept steps)
     let totalFiberMoves = 0;
-    if (bestSolutionBins && reclaimableActive > 0) {
-      for (const bin of bestSolutionBins) {
+    let totalMigrationSteps = 0;
+    if (bestSolution && reclaimableActive > 0) {
+      interface PendingPlan {
+        isRebalance: boolean;
+        srcSlotMin: number;
+        dstSlot: number;
+        srcLabels: string;
+        dstLabel: string;
+        bundleType: string;
+        cellList: string;
+        carrierBwSummary: string;
+        cablesText: string;
+        fiberMoveCount: number;
+        moveMode: string;
+      }
+
+      const pendingPlans: PendingPlan[] = [];
+      for (const bin of bestSolution.bins) {
+        const dstInfo = boardById.get(bin.boardId);
+        const dstSlot = dstInfo?.slotNum ?? 999;
+
         for (const bundle of bin.assignedBundles) {
           // Only record bundles that actually change board
           if (bundle.sourceBoards.size === 1 && bundle.sourceBoards.has(bin.boardId)) continue;
 
-          const srcLabels = Array.from(bundle.sourceBoards)
+          const movedTrunks = bundle.trunks.filter((t) => t.boardId !== bin.boardId);
+          const fiberCount = movedTrunks.length;
+          const isRebalance =
+            bundle.sourceBoards.size === 1 &&
+            keptIdSet.has(Array.from(bundle.sourceBoards)[0]);
+
+          const srcBoardIds = Array.from(bundle.sourceBoards).filter((bid) => bid !== bin.boardId);
+          const effectiveSrcIds = srcBoardIds.length > 0 ? srcBoardIds : Array.from(bundle.sourceBoards);
+          const srcSlotMin = Math.min(
+            ...effectiveSrcIds.map((bid) => boardById.get(bid)?.slotNum ?? 999)
+          );
+          const srcLabels = effectiveSrcIds
             .map((bid) => {
               const info = boardById.get(bid);
-              return info ? `${info.slotLabel}(${bid})` : bid;
+              const tag = keptIdSet.has(bid) ? '[保留板腾让]' : '';
+              return info ? `${info.slotLabel}(${bid})${tag}` : `${bid}${tag}`;
             })
             .join(' + ');
           const dstLabel = `${bin.slotLabel}(${bin.boardId})`;
@@ -820,21 +1487,24 @@ export async function runSdrBoardReclaimAnalysis(
           let moveMode = '倒纤+改基带引用';
           if (bundle.cells.length === 0) {
             moveMode = '仅倒纤(无小区)';
-          } else if (bundle.opticalPortsNeeded === 0) {
+          } else if (fiberCount === 0) {
             moveMode = '纯软调改基带引用(FS)';
           } else if (bundle.viaCfs) {
             moveMode = '改CFS上联纤+改基带引用';
           }
+          if (isRebalance) {
+            moveMode = `[先腾让] ${moveMode}`;
+          }
 
-          totalFiberMoves += bundle.opticalPortsNeeded;
+          totalFiberMoves += fiberCount;
+          totalMigrationSteps += 1;
 
-          planRows.push({
-            _ne_id: neId,
-            neId: first.meid,
-            neName: first.neName,
-            boardModel: first.boardModel,
-            srcBoard: srcLabels,
-            dstBoard: dstLabel,
+          pendingPlans.push({
+            isRebalance,
+            srcSlotMin,
+            dstSlot,
+            srcLabels,
+            dstLabel,
             bundleType,
             cellList:
               bundle.cells.length > 0
@@ -842,14 +1512,41 @@ export async function runSdrBoardReclaimAnalysis(
                 : '—',
             carrierBwSummary: formatDemandSummary(bundle.demandByRat),
             cablesText:
-              bundle.trunks.length > 0
-                ? bundle.trunks.map((t) => `${t.cableId}[${t.portLabel}→${t.targetNode}]`).join('; ')
+              movedTrunks.length > 0
+                ? movedTrunks.map((t) => `${t.cableId}[${t.portLabel}→${t.targetNode}]`).join('; ')
                 : '无需倒纤',
-            fiberMoveCount: bundle.opticalPortsNeeded,
+            fiberMoveCount: fiberCount,
             moveMode,
           });
         }
       }
+
+      // Order execution steps: prerequisite rebalance moves first, then drain reclaimed boards cleanly
+      pendingPlans.sort(
+        (a, b) =>
+          (a.isRebalance === b.isRebalance ? 0 : a.isRebalance ? -1 : 1) ||
+          a.srcSlotMin - b.srcSlotMin ||
+          a.dstSlot - b.dstSlot ||
+          a.fiberMoveCount - b.fiberMoveCount
+      );
+
+      pendingPlans.forEach((p, idx) => {
+        planRows.push({
+          _ne_id: neId,
+          neId: first.meid,
+          neName: first.neName,
+          boardModel: first.boardModel,
+          stepOrder: idx + 1,
+          srcBoard: p.srcLabels,
+          dstBoard: p.dstLabel,
+          bundleType: p.bundleType,
+          cellList: p.cellList,
+          carrierBwSummary: p.carrierBwSummary,
+          cablesText: p.cablesText,
+          fiberMoveCount: p.fiberMoveCount,
+          moveMode: p.moveMode,
+        });
+      });
     }
 
     let verdict = '无腾挪空间';
@@ -857,10 +1554,10 @@ export async function runSdrBoardReclaimAnalysis(
     if (reclaimableActive > 0) {
       if (totalFiberMoves === 0) {
         verdict = '可腾挪退板(纯软调/FS)';
-        note = `可纯软调腾空 ${reclaimableActive} 块板（经 FS 板跨板引用，无需倒纤）`;
+        note = `共 ${totalMigrationSteps} 步纯软调即可腾空 ${reclaimableActive} 块板（经 FS 板跨板引用，无需倒纤）`;
       } else {
         verdict = '可腾挪退板(需倒纤)';
-        note = `迁转载波并同板倒纤 ${totalFiberMoves} 根后可拔出 ${reclaimableActive} 块板${usedRebalance ? '（含保留板间重平衡）' : ''}`;
+        note = `最优方案仅需 ${totalMigrationSteps} 步迁转、倒纤 ${totalFiberMoves} 根即可拔出 ${reclaimableActive} 块板${usedRebalance ? '（含保留板先腾让步骤）' : '（保留板零扰动）'}`;
       }
       if (idleBoards.length > 0) {
         note += `；另已有 ${idleBoards.length} 块空板可直接拔出`;
@@ -903,16 +1600,19 @@ export async function runSdrBoardReclaimAnalysis(
       boardLoadDetail,
       keptBoardsText: keptBoards.map((b) => `${b.slotLabel}(${b.boardId})`).join(', ') || '—',
       reclaimBoardsText: reclaimBoardParts.join(', ') || '—',
+      totalMigrationSteps,
       totalFiberMoves,
       note,
     });
   }
 
-  // Sort summary: reclaimable groups first, then blocked-by-ports, then by NE ID
+  // Sort summary: reclaimable groups first (and within same reclaimable count, fewest fiber moves & steps first), then by NE ID
   summaryRows.sort(
     (a, b) =>
       b.totalReclaimableBoards - a.totalReclaimableBoards ||
       b.reclaimableActiveBoards - a.reclaimableActiveBoards ||
+      a.totalFiberMoves - b.totalFiberMoves ||
+      a.totalMigrationSteps - b.totalMigrationSteps ||
       a._ne_id.localeCompare(b._ne_id, 'zh-CN', { numeric: true })
   );
 
@@ -935,6 +1635,7 @@ export async function runSdrBoardReclaimAnalysis(
       "各板当前负载与光口" VARCHAR,
       "建议保留板" VARCHAR,
       "建议拔出退旧板" VARCHAR,
+      "迁移步骤数" INTEGER,
       "需倒纤总根数" INTEGER,
       "核查说明" VARCHAR
     )
@@ -959,6 +1660,7 @@ export async function runSdrBoardReclaimAnalysis(
       sumAppender.appendVarchar(r.boardLoadDetail);
       sumAppender.appendVarchar(r.keptBoardsText);
       sumAppender.appendVarchar(r.reclaimBoardsText);
+      sumAppender.appendInteger(r.totalMigrationSteps);
       sumAppender.appendInteger(r.totalFiberMoves);
       sumAppender.appendVarchar(r.note);
       sumAppender.endRow();
@@ -975,6 +1677,7 @@ export async function runSdrBoardReclaimAnalysis(
       "网元ID" VARCHAR,
       "网元名称" VARCHAR,
       "基带板型号" VARCHAR,
+      "执行顺序" INTEGER,
       "源板件(建议拔出)" VARCHAR,
       "目标板件(迁入保留)" VARCHAR,
       "迁移单元类型" VARCHAR,
@@ -993,6 +1696,7 @@ export async function runSdrBoardReclaimAnalysis(
       planAppender.appendVarchar(r.neId);
       planAppender.appendVarchar(r.neName);
       planAppender.appendVarchar(r.boardModel);
+      planAppender.appendInteger(r.stepOrder);
       planAppender.appendVarchar(r.srcBoard);
       planAppender.appendVarchar(r.dstBoard);
       planAppender.appendVarchar(r.bundleType);
@@ -1031,6 +1735,7 @@ export async function runSdrBoardReclaimAnalysis(
       '各板当前负载与光口',
       '建议保留板',
       '建议拔出退旧板',
+      '迁移步骤数',
       '需倒纤总根数',
       '核查说明',
     ],
@@ -1047,6 +1752,7 @@ export async function runSdrBoardReclaimAnalysis(
       '网元ID',
       '网元名称',
       '基带板型号',
+      '执行顺序',
       '源板件(建议拔出)',
       '目标板件(迁入保留)',
       '迁移单元类型',

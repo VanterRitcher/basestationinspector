@@ -32,39 +32,88 @@ const ui = computed(() => topoStore.ensureUi(props.neId));
 const highlights = computed(() => topoStore.getHighlights(props.neId));
 
 const NODE_WIDTH = 224;
-const BOARD_BASE_HEIGHT = 132;
-const RF_BASE_HEIGHT = 128;
-const PB_HEIGHT = 148;
-const POOL_HEADER_HEIGHT = 64;
+const BOARD_BASE_HEIGHT = 148;
+const RF_BASE_HEIGHT = 136;
+const POOL_HEADER_HEIGHT = 68;
 const POOL_PAD_X = 20;
-const POOL_PAD_BOTTOM = 20;
-const POOL_BOARD_GAP = 22;
+const POOL_PAD_BOTTOM = 24;
+const POOL_BOARD_GAP = 28;
+const MIN_COL_GAP = 36;
+const RANK_SEP = 220;
 
-function getArrayExtLength(ext: Record<string, unknown>, key: string): number {
+function parseExtArray<T = unknown>(ext: Record<string, unknown>, key: string): T[] {
   const raw = ext[key];
-  if (Array.isArray(raw)) return raw.length;
+  if (Array.isArray(raw)) return raw as T[];
   if (typeof raw === 'string') {
     try {
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.length : 0;
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
     } catch {
-      return 0;
+      return [];
     }
   }
-  return 0;
+  return [];
+}
+
+function estimatePortStripHeight(ports: PortInfo[]): number {
+  if (!ports || ports.length === 0) return 0;
+  // Simulate flex-wrap inside ~200px card inner width so tall port strips never clip or overlap
+  const MAX_LINE_W = 200;
+  const GAP = 4;
+  let rows = 1;
+  let lineW = 0;
+  for (const p of ports) {
+    const labelLen = p.port_no.length + 2 + (p.config_rate ? p.config_rate.length + 1 : 0);
+    const chipW = Math.min(MAX_LINE_W, Math.ceil(18 + labelLen * 5.8));
+    if (lineW > 0 && lineW + GAP + chipW > MAX_LINE_W) {
+      rows += 1;
+      lineW = chipW;
+    } else {
+      lineW = lineW > 0 ? lineW + GAP + chipW : chipW;
+    }
+  }
+  return 16 + rows * 23;
 }
 
 function estimateBoardHeight(board: NeTopologyPayload['boards'][number]): number {
-  const ratCount = getArrayExtLength(board.ext, 'rat_capacities');
-  if (ratCount <= 1) return BOARD_BASE_HEIGHT;
-  return BOARD_BASE_HEIGHT + (ratCount - 1) * 34;
+  const ratList = parseExtArray<{ is_over?: boolean }>(board.ext, 'rat_capacities');
+  const hasOpticalPill =
+    typeof board.ext['total_optical_ports'] === 'number' &&
+    Number.isFinite(board.ext['total_optical_ports']);
+  const isOver =
+    ratList.length > 0
+      ? ratList.some((r) => Boolean(r?.is_over))
+      : (board.configured_ratio || 0) > 1;
+  const portStripH = estimatePortStripHeight(board.ports);
+
+  let h = 76; // header + model row + body paddings
+  if (isOver) h += 28;
+  if (hasOpticalPill) h += 28;
+  h += ratList.length > 0 ? 12 + ratList.length * 48 : 44;
+  h += portStripH;
+  return Math.max(BOARD_BASE_HEIGHT, h + 16);
 }
 
-function estimateRfHeight(rf: NeTopologyPayload['rfUnits'][number]): number {
-  if (rf.unit_type.toUpperCase() === 'PB') return PB_HEIGHT;
-  const carrierGroups = getArrayExtLength(rf.ext, 'carriers_summary');
-  if (carrierGroups <= 2) return RF_BASE_HEIGHT;
-  return RF_BASE_HEIGHT + Math.ceil((carrierGroups - 2) / 2) * 24;
+function estimateRfHeight(
+  rf: NeTopologyPayload['rfUnits'][number],
+  isCollapsiblePb: boolean
+): number {
+  const unitUpper = rf.unit_type.toUpperCase();
+  const hasOpticalPill =
+    typeof rf.ext['total_optical_ports'] === 'number' &&
+    Number.isFinite(rf.ext['total_optical_ports']);
+  const carrierGroups = parseExtArray(rf.ext, 'carriers_summary').length;
+  const portStripH = estimatePortStripHeight(rf.ports);
+
+  let h = 76; // header + model row + body paddings
+  if (hasOpticalPill) h += 28;
+  if (!['PB', 'CFS', 'FS'].includes(unitUpper)) {
+    const carrierRows = Math.max(1, Math.ceil(carrierGroups / 2));
+    h += 12 + carrierRows * 24;
+  }
+  h += portStripH;
+  if (isCollapsiblePb) h += 44;
+  return Math.max(RF_BASE_HEIGHT, h + 16);
 }
 
 const layers: Array<{ key: TopologyLayer; label: string; icon: typeof Cpu }> = [
@@ -120,13 +169,18 @@ function hasPortId(ports: PortInfo[], portId: string): boolean {
 }
 
 /**
- * Computes stable Dagre Left-to-Right layout once on the full topology so
- * collapsing/expanding PB subtrees never shifts other nodes or jumps the viewport.
+ * Computes stable, collision-free, crossing-minimized Left-to-Right layout once on the full topology:
+ * 1. Accurate card height estimation (header, optical port pill, RAT bars, port badge strip, PB footer).
+ * 2. Dagre network-simplex rank & ordering with generous spacing.
+ * 3. Pool member sorting + barycenter column sweep so siblings stay contiguous & aligned with parents.
+ * 4. Strict vertical collision resolution in every column (0 card overlap guaranteed).
+ * 5. Dynamic port-handle sorting by connected peer Y coordinate (eliminates fan-out X-crossings).
  */
 const baseLayout = computed(() => {
   const data = props.topology;
   const poolMap = new Map(data.pools.map((p) => [p.pool_id, p]));
   const boardMap = new Map(data.boards.map((b) => [b.board_id, b]));
+  const pbDesc = pbDescendantMap.value;
 
   const boardsByPool = new Map<string, typeof data.boards>();
   const standaloneBoards: typeof data.boards = [];
@@ -143,10 +197,12 @@ const baseLayout = computed(() => {
   const g = new dagre.graphlib.Graph();
   g.setGraph({
     rankdir: 'LR',
-    nodesep: 46,
-    ranksep: 160,
-    marginx: 40,
-    marginy: 60,
+    ranker: 'network-simplex',
+    nodesep: 52,
+    ranksep: RANK_SEP,
+    edgesep: 28,
+    marginx: 48,
+    marginy: 64,
   });
   g.setDefaultEdgeLabel(() => ({}));
 
@@ -157,11 +213,15 @@ const baseLayout = computed(() => {
   }
   const rfHeights = new Map<string, number>();
   for (const rf of data.rfUnits) {
-    rfHeights.set(rf.rf_id, estimateRfHeight(rf));
+    const isCollapsiblePb =
+      rf.unit_type.toUpperCase() === 'PB' && (pbDesc.get(rf.rf_id)?.size ?? 0) > 0;
+    rfHeights.set(rf.rf_id, estimateRfHeight(rf, isCollapsiblePb));
   }
 
   const canvasPools = data.pools.filter((p) => (boardsByPool.get(p.pool_id)?.length ?? 0) > 0);
   const canvasPoolIdSet = new Set(canvasPools.map((p) => p.pool_id));
+
+  const nodeDims = new Map<string, { w: number; h: number }>();
 
   for (const pool of canvasPools) {
     const members = boardsByPool.get(pool.pool_id) ?? [];
@@ -177,38 +237,50 @@ const baseLayout = computed(() => {
       Math.max(0, members.length - 1) * POOL_BOARD_GAP +
       POOL_PAD_BOTTOM;
     poolDimensions.set(pool.pool_id, { width, height });
-    g.setNode(`pool:${pool.pool_id}`, { width, height });
+    const pk = `pool:${pool.pool_id}`;
+    nodeDims.set(pk, { w: width, h: height });
+    g.setNode(pk, { width, height });
   }
 
   for (const b of standaloneBoards) {
-    g.setNode(b.board_id, {
-      width: NODE_WIDTH,
-      height: boardHeights.get(b.board_id) ?? BOARD_BASE_HEIGHT,
-    });
+    const h = boardHeights.get(b.board_id) ?? BOARD_BASE_HEIGHT;
+    nodeDims.set(b.board_id, { w: NODE_WIDTH, h });
+    g.setNode(b.board_id, { width: NODE_WIDTH, height: h });
   }
 
   for (const rf of data.rfUnits) {
-    g.setNode(rf.rf_id, {
-      width: NODE_WIDTH,
-      height: rfHeights.get(rf.rf_id) ?? RF_BASE_HEIGHT,
-    });
+    const h = rfHeights.get(rf.rf_id) ?? RF_BASE_HEIGHT;
+    nodeDims.set(rf.rf_id, { w: NODE_WIDTH, h });
+    g.setNode(rf.rf_id, { width: NODE_WIDTH, height: h });
   }
 
-  for (const f of data.fibers) {
-    const srcBoard = boardMap.get(f.source_node);
-    const srcKey =
-      srcBoard?.pool_id && canvasPoolIdSet.has(srcBoard.pool_id)
-        ? `pool:${srcBoard.pool_id}`
-        : f.source_node;
-    const tgtBoard = boardMap.get(f.target_node);
-    const tgtKey =
-      tgtBoard?.pool_id && canvasPoolIdSet.has(tgtBoard.pool_id)
-        ? `pool:${tgtBoard.pool_id}`
-        : f.target_node;
+  const mapToLayoutKey = (id: string): string => {
+    const b = boardMap.get(id);
+    if (b?.pool_id && canvasPoolIdSet.has(b.pool_id)) return `pool:${b.pool_id}`;
+    return id;
+  };
 
-    if (g.hasNode(srcKey) && g.hasNode(tgtKey)) {
-      g.setEdge(srcKey, tgtKey);
-    }
+  // Deduplicate layout edges so multi-fiber bundles don't distort Dagre weights unevenly
+  const seenLayoutEdges = new Set<string>();
+  const parentKeysByChild = new Map<string, string[]>();
+  const childKeysByParent = new Map<string, string[]>();
+
+  for (const f of data.fibers) {
+    const srcKey = mapToLayoutKey(f.source_node);
+    const tgtKey = mapToLayoutKey(f.target_node);
+    if (!g.hasNode(srcKey) || !g.hasNode(tgtKey) || srcKey === tgtKey) continue;
+    const ek = `${srcKey}->${tgtKey}`;
+    if (seenLayoutEdges.has(ek)) continue;
+    seenLayoutEdges.add(ek);
+    g.setEdge(srcKey, tgtKey);
+
+    const pList = parentKeysByChild.get(tgtKey) ?? [];
+    pList.push(srcKey);
+    parentKeysByChild.set(tgtKey, pList);
+
+    const cList = childKeysByParent.get(srcKey) ?? [];
+    cList.push(tgtKey);
+    childKeysByParent.set(srcKey, cList);
   }
 
   dagre.layout(g);
@@ -219,6 +291,285 @@ const baseLayout = computed(() => {
     if (pos) nodePos.set(id, { x: pos.x, y: pos.y });
   }
 
+  // Group top-level layout nodes into columns by quantized X coordinate
+  const colBuckets = new Map<number, string[]>();
+  for (const [id, pos] of nodePos.entries()) {
+    const bucketX = Math.round(pos.x / 120) * 120;
+    const list = colBuckets.get(bucketX) ?? [];
+    list.push(id);
+    colBuckets.set(bucketX, list);
+  }
+  const sortedColXs = Array.from(colBuckets.keys()).sort((a, b) => a - b);
+
+  // Assign crisp uniform column X centers & record each layout node's column index
+  const colIndexByLayoutKey = new Map<string, number>();
+  let cursorX = 160;
+  for (let ci = 0; ci < sortedColXs.length; ci++) {
+    const ids = colBuckets.get(sortedColXs[ci])!;
+    const maxW = Math.max(...ids.map((id) => nodeDims.get(id)?.w ?? NODE_WIDTH));
+    const colCenterX = ci === 0 ? cursorX : cursorX + maxW / 2;
+    for (const id of ids) {
+      const p = nodePos.get(id)!;
+      p.x = colCenterX;
+      colIndexByLayoutKey.set(id, ci);
+    }
+    cursorX = colCenterX + maxW / 2 + RANK_SEP;
+  }
+
+  // Helper: get absolute center Y for any entity ID (including individual boards inside a pool!)
+  const getEntityCenterY = (entityId: string): number => {
+    const b = boardMap.get(entityId);
+    if (b?.pool_id && canvasPoolIdSet.has(b.pool_id)) {
+      const poolPos = nodePos.get(`pool:${b.pool_id}`);
+      const poolDim = poolDimensions.get(b.pool_id);
+      const members = boardsByPool.get(b.pool_id) ?? [];
+      if (poolPos && poolDim) {
+        let cy = poolPos.y - poolDim.height / 2 + POOL_HEADER_HEIGHT + 16;
+        for (const m of members) {
+          const mh = boardHeights.get(m.board_id) ?? BOARD_BASE_HEIGHT;
+          if (m.board_id === entityId) return cy + mh / 2;
+          cy += mh + POOL_BOARD_GAP;
+        }
+      }
+    }
+    return nodePos.get(entityId)?.y ?? 0;
+  };
+
+  // Build exact entity-level parent map (using real board IDs inside pools!)
+  const realParentsByTarget = new Map<string, string[]>();
+  for (const f of data.fibers) {
+    const list = realParentsByTarget.get(f.target_node) ?? [];
+    if (!list.includes(f.source_node)) list.push(f.source_node);
+    realParentsByTarget.set(f.target_node, list);
+  }
+
+  // Helper: enforce zero vertical overlap within a column while staying close to ideal barycenter Y
+  const resolveColumnCollisions = (ids: string[], idealYMap: Map<string, number>) => {
+    ids.sort((a, b) => {
+      const ya = idealYMap.get(a) ?? nodePos.get(a)?.y ?? 0;
+      const yb = idealYMap.get(b) ?? nodePos.get(b)?.y ?? 0;
+      if (Math.abs(ya - yb) > 0.5) return ya - yb;
+      return a.localeCompare(b, 'zh-CN', { numeric: true });
+    });
+
+    let prevBottom = -Infinity;
+    for (const id of ids) {
+      const p = nodePos.get(id)!;
+      const h = nodeDims.get(id)?.h ?? RF_BASE_HEIGHT;
+      const targetCenterY = idealYMap.get(id) ?? p.y;
+      const minCenterY = prevBottom === -Infinity ? targetCenterY : prevBottom + MIN_COL_GAP + h / 2;
+      const finalY = Math.max(targetCenterY, minCenterY);
+      p.y = finalY;
+      prevBottom = finalY + h / 2;
+    }
+  };
+
+  // Initial collision pass on Column 0 (root boards / pools / FS)
+  if (sortedColXs.length > 0) {
+    const col0 = colBuckets.get(sortedColXs[0])!;
+    const ideal0 = new Map(col0.map((id) => [id, nodePos.get(id)?.y ?? 0]));
+    resolveColumnCollisions(col0, ideal0);
+  }
+
+  // Forward barycenter sweep across columns (align children tightly to their exact parent board/PB/CFS Y!)
+  for (let pass = 0; pass < 2; pass++) {
+    // Reorder boards inside each pool to match average Y of their downstream RFs
+    for (const pool of canvasPools) {
+      const members = boardsByPool.get(pool.pool_id);
+      if (!members || members.length <= 1) continue;
+      const boardChildAvgY = new Map<string, number>();
+      for (const b of members) {
+        const children = data.fibers
+          .filter((f) => f.source_node === b.board_id)
+          .map((f) => nodePos.get(f.target_node)?.y)
+          .filter((y): y is number => y !== undefined);
+        if (children.length > 0) {
+          boardChildAvgY.set(b.board_id, children.reduce((s, y) => s + y, 0) / children.length);
+        }
+      }
+      members.sort((a, b) => {
+        const ya = boardChildAvgY.get(a.board_id) ?? Infinity;
+        const yb = boardChildAvgY.get(b.board_id) ?? Infinity;
+        if (ya !== yb) return ya - yb;
+        return a.slot_label.localeCompare(b.slot_label, 'zh-CN', { numeric: true });
+      });
+    }
+
+    for (let ci = 1; ci < sortedColXs.length; ci++) {
+      const ids = colBuckets.get(sortedColXs[ci])!;
+      const idealY = new Map<string, number>();
+      for (const id of ids) {
+        const realParents = realParentsByTarget.get(id) ?? [];
+        const parentYs = realParents
+          .map((pid) => getEntityCenterY(pid))
+          .filter((y) => Number.isFinite(y));
+        if (parentYs.length > 0) {
+          // Slight tie-breaker by current Dagre Y keeps multi-child subtrees ordered cleanly
+          const avgParentY = parentYs.reduce((s, y) => s + y, 0) / parentYs.length;
+          const curY = nodePos.get(id)?.y ?? avgParentY;
+          idealY.set(id, avgParentY + (curY - avgParentY) * 0.08);
+        } else {
+          idealY.set(id, nodePos.get(id)?.y ?? 0);
+        }
+      }
+      resolveColumnCollisions(ids, idealY);
+    }
+
+    // Center Column 0 parent nodes vertically around their children (then re-enforce 0 overlap!)
+    if (sortedColXs.length > 0) {
+      const col0 = colBuckets.get(sortedColXs[0])!;
+      const ideal0 = new Map<string, number>();
+      for (const id of col0) {
+        const children = childKeysByParent.get(id) ?? [];
+        const childYs = children
+          .map((cid) => nodePos.get(cid)?.y)
+          .filter((y): y is number => y !== undefined);
+        if (childYs.length > 0) {
+          ideal0.set(id, (Math.min(...childYs) + Math.max(...childYs)) / 2);
+        } else {
+          ideal0.set(id, nodePos.get(id)?.y ?? 0);
+        }
+      }
+      resolveColumnCollisions(col0, ideal0);
+    }
+  }
+
+  // Final guaranteed zero-overlap pass across EVERY column
+  for (const colX of sortedColXs) {
+    const ids = colBuckets.get(colX)!;
+    const curY = new Map(ids.map((id) => [id, nodePos.get(id)?.y ?? 0]));
+    resolveColumnCollisions(ids, curY);
+  }
+
+  // Sort every board's & RF unit's ports so OUT handles follow target Y and IN handles follow source Y!
+  const sortPortsByPeerY = (ownerId: string, ports: PortInfo[]): PortInfo[] => {
+    if (ports.length <= 1) return ports;
+    const peerYByPortId = new Map<string, number>();
+    for (const f of data.fibers) {
+      if (f.source_node === ownerId && f.source_port) {
+        const y = getEntityCenterY(f.target_node);
+        const prev = peerYByPortId.get(f.source_port);
+        peerYByPortId.set(f.source_port, prev === undefined ? y : (prev + y) / 2);
+      }
+      if (f.target_node === ownerId && f.target_port) {
+        const y = getEntityCenterY(f.source_node);
+        const prev = peerYByPortId.get(f.target_port);
+        peerYByPortId.set(f.target_port, prev === undefined ? y : (prev + y) / 2);
+      }
+    }
+    return [...ports].sort((a, b) => {
+      if (a.direction !== b.direction) return a.direction.localeCompare(b.direction);
+      const ya = peerYByPortId.get(a.port_id);
+      const yb = peerYByPortId.get(b.port_id);
+      if (ya !== undefined && yb !== undefined && Math.abs(ya - yb) > 0.5) return ya - yb;
+      if (ya !== undefined && yb === undefined) return -1;
+      if (ya === undefined && yb !== undefined) return 1;
+      return a.port_no.localeCompare(b.port_no, 'zh-CN', { numeric: true });
+    });
+  };
+
+  const sortedBoardPorts = new Map<string, PortInfo[]>();
+  for (const b of data.boards) {
+    sortedBoardPorts.set(b.board_id, sortPortsByPeerY(b.board_id, b.ports));
+  }
+  const sortedRfPorts = new Map<string, PortInfo[]>();
+  for (const r of data.rfUnits) {
+    sortedRfPorts.set(r.rf_id, sortPortsByPeerY(r.rf_id, r.ports));
+  }
+
+  // Precompute non-overlapping vertical SmoothStep lanes (centerX ratio) per column gap.
+  // 1. Outermost fan-out edges from each source get lowest fanRank -> turn first (0 fan-out crossings).
+  // 2. Interval packing across all fibers in the same column gap guarantees 0 vertical trunk overlap.
+  const edgeLaneRatio = new Map<string, number>();
+  const fanRankByEdge = new Map<string, number>();
+
+  const fibersBySource = new Map<string, typeof data.fibers>();
+  for (const f of data.fibers) {
+    const list = fibersBySource.get(f.source_node) ?? [];
+    list.push(f);
+    fibersBySource.set(f.source_node, list);
+  }
+  for (const [srcId, list] of fibersBySource.entries()) {
+    const srcY = getEntityCenterY(srcId);
+    const ordered = [...list].sort(
+      (a, b) => getEntityCenterY(a.target_node) - getEntityCenterY(b.target_node)
+    );
+    const upEdges = ordered.filter((f) => getEntityCenterY(f.target_node) < srcY - 8);
+    const downEdges = ordered.filter((f) => getEntityCenterY(f.target_node) > srcY + 8);
+    upEdges.forEach((f, idx) => fanRankByEdge.set(f.edge_id, idx));
+    downEdges.forEach((f, idx) => fanRankByEdge.set(f.edge_id, downEdges.length - 1 - idx));
+  }
+
+  interface LaneItem {
+    edgeId: string;
+    yMin: number;
+    yMax: number;
+    fanRank: number;
+  }
+  const gapBuckets = new Map<string, LaneItem[]>();
+  for (const f of data.fibers) {
+    const srcY = getEntityCenterY(f.source_node);
+    const tgtY = getEntityCenterY(f.target_node);
+    if (Math.abs(tgtY - srcY) <= 8) {
+      edgeLaneRatio.set(f.edge_id, 0.5);
+      continue;
+    }
+    const srcCol = colIndexByLayoutKey.get(mapToLayoutKey(f.source_node)) ?? 0;
+    const tgtCol = colIndexByLayoutKey.get(mapToLayoutKey(f.target_node)) ?? srcCol + 1;
+    const gapKey = `${srcCol}->${tgtCol}`;
+    const list = gapBuckets.get(gapKey) ?? [];
+    list.push({
+      edgeId: f.edge_id,
+      yMin: Math.min(srcY, tgtY) - 14,
+      yMax: Math.max(srcY, tgtY) + 14,
+      fanRank: fanRankByEdge.get(f.edge_id) ?? 0,
+    });
+    gapBuckets.set(gapKey, list);
+  }
+
+  for (const items of gapBuckets.values()) {
+    // Outermost fan-out edges placed on earliest (leftmost) tracks; longer spans break ties cleanly
+    items.sort((a, b) => {
+      if (a.fanRank !== b.fanRank) return a.fanRank - b.fanRank;
+      const spanDiff = (b.yMax - b.yMin) - (a.yMax - a.yMin);
+      if (Math.abs(spanDiff) > 1) return spanDiff;
+      return a.yMin - b.yMin;
+    });
+
+    const tracks: Array<Array<{ yMin: number; yMax: number }>> = [];
+    const assignedTrack = new Map<string, number>();
+
+    for (const item of items) {
+      let chosen = -1;
+      for (let t = 0; t < tracks.length; t++) {
+        const overlaps = tracks[t].some(
+          (seg) => !(item.yMax < seg.yMin || item.yMin > seg.yMax)
+        );
+        if (!overlaps) {
+          chosen = t;
+          break;
+        }
+      }
+      if (chosen === -1) {
+        chosen = tracks.length;
+        tracks.push([]);
+      }
+      tracks[chosen].push({ yMin: item.yMin, yMax: item.yMax });
+      assignedTrack.set(item.edgeId, chosen);
+    }
+
+    const trackCount = tracks.length;
+    for (const [edgeId, trackIdx] of assignedTrack.entries()) {
+      if (trackCount <= 1) {
+        edgeLaneRatio.set(edgeId, 0.5);
+      } else {
+        const step = Math.min(0.14, 0.68 / (trackCount - 1));
+        const start = 0.5 - (step * (trackCount - 1)) / 2;
+        edgeLaneRatio.set(edgeId, start + trackIdx * step);
+      }
+    }
+  }
+
   return {
     boardsByPool,
     standaloneBoards,
@@ -227,6 +578,9 @@ const baseLayout = computed(() => {
     boardHeights,
     rfHeights,
     nodePos,
+    sortedBoardPorts,
+    sortedRfPorts,
+    edgeLaneRatio,
   };
 });
 
@@ -249,6 +603,9 @@ const graphElements = computed(() => {
     boardHeights,
     rfHeights,
     nodePos,
+    sortedBoardPorts,
+    sortedRfPorts,
+    edgeLaneRatio,
   } = baseLayout.value;
 
   const boardMap = new Map(data.boards.map((b) => [b.board_id, b]));
@@ -367,7 +724,7 @@ const graphElements = computed(() => {
         position: { x: relX, y: relY },
         zIndex: 10,
         data: {
-          board,
+          board: { ...board, ports: sortedBoardPorts.get(board.board_id) ?? board.ports },
           activeLayer,
           selected: isSelected,
           highlighted: isHighlighted,
@@ -392,7 +749,7 @@ const graphElements = computed(() => {
       position: { x: pos.x - NODE_WIDTH / 2, y: pos.y - bh / 2 },
       zIndex: 10,
       data: {
-        board,
+        board: { ...board, ports: sortedBoardPorts.get(board.board_id) ?? board.ports },
         activeLayer,
         selected: isSelected,
         highlighted: isHighlighted,
@@ -418,7 +775,7 @@ const graphElements = computed(() => {
       position: { x: box.x, y: box.y },
       zIndex: 10,
       data: {
-        rf,
+        rf: { ...rf, ports: sortedRfPorts.get(rf.rf_id) ?? rf.ports },
         activeLayer,
         selected: isSelected,
         highlighted: isHighlighted,
@@ -468,6 +825,7 @@ const graphElements = computed(() => {
         highlighted: isHighlighted,
         dimmed: hl.active && !isHighlighted && !isSelected,
         selected: isSelected,
+        laneRatio: edgeLaneRatio.get(fiber.edge_id) ?? 0.5,
       } satisfies FiberEdgeData,
     });
   }

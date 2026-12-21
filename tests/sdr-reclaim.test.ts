@@ -41,6 +41,11 @@ async function run(): Promise<void> {
         ['30', '5004', '场景4_经CFS端口映射退板', 'SDR'],
         ['30', '5005', '场景5_超级小区不可拆散', 'SDR'],
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR'],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR'],
+        ['30', '5009', '场景9_同成本优先免重平衡', 'SDR'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR'],
       ],
       SubRack: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '子架类型', '子架描述信息'],
@@ -51,6 +56,11 @@ async function run(): Promise<void> {
         ['30', '5005', '场景5_超级小区不可拆散', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', 'Equipment=1,Rack=9,SubRack=1', '5', '一体化子架'],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5009', '场景9_同成本优先免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
       ],
       SdrDeviceGroup: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式'],
@@ -99,6 +109,64 @@ async function run(): Promise<void> {
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', 'Equipment=1,Rack=9,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'BS8912', 'M_FDL3'],
         ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5007: Slot 6 has 2 cells via FS (0 direct fibers!), Slot 7 has 1 cell on 1 direct fiber -> must keep Slot 7 & reclaim Slot 6 (0 fiber moves!)
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=5,PlugInUnit=1,SdrDeviceGroup=1', 'FS', ''],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5008: 3x BPN0 (cap=3): Slot 2=[1,1], Slot 3=[SC2], Slot 4=[SC2] -> optimal keeps [Slot 3, Slot 4] & splits Slot 2 (2 steps, 2 fibers, 0 rebalance!)
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5009: 3x BPN0 (M_FDL4, cap=4): Slot 2=[SC2,1], Slot 3=[SC2,1], Slot 4=[SC2] -> unavoidable rebalance, B&B optimal = 2 steps, 3 fibers (Step 1: [先腾让] 1, Step 2: SC2)!
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5009', '场景9_必重平衡最小步数与顺序', 'SDR', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5010: 3x BPN0 (M_FDL4, cap=4): Slot 2 has 2 cells (2 free), Slot 3 has 2 cells (2 free), Slot 4 has 2 standalone cells [1,1] -> consolidate BOTH moves onto 1 single target board!
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL4'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5011: 3x BPN0 (M_FDL5, cap=5): Slot 2=[SC3,1], Slot 3=[SC3,1], Slot 4=[SC2] -> zero-rebalance costs 4 fibers, Stage B min-cost B&B finds 3 fibers / 2 steps with [先腾让] first!
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL5'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL5'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL5'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
       ],
       FiberCable: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '拓扑结构中的上级光口', '拓扑结构中的下级光口'],
@@ -128,6 +196,44 @@ async function run(): Promise<void> {
         ['30', '5005', '场景5', 'SDR', 'Equipment=1,FiberCable=6', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         // NE 5006: only Slot 6 has a fiber; Slot 7 is completely idle
         ['30', '5006', '场景6', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5007: RRU51/52 on FS Slot 5 (ref Slot 6); RRU53 direct on Slot 7
+        ['30', '5007', '场景7', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=5,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5007', '场景7', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=5,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5007', '场景7', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5008: 2 fibers per board on Slot 2, 3, 4
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=4', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=5', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5008', '场景8', 'SDR', 'Equipment=1,FiberCable=6', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5009: Slot 2 (3 fibers), Slot 3 (3 fibers), Slot 4 (2 fibers)
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=3', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=4', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=5', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=6', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=3', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=7', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5009', '场景9', 'SDR', 'Equipment=1,FiberCable=8', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5010: Slot 2 (2 fibers), Slot 3 (2 fibers), Slot 4 (2 fibers)
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=4', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=5', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5010', '场景10', 'SDR', 'Equipment=1,FiberCable=6', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5011: Slot 2 (4 fibers), Slot 3 (4 fibers), Slot 4 (2 fibers)
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=3', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=4', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=4', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=5', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=6', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=7', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=3', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=8', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=4', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=9', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=10', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
       ],
       ECellEquipmentFunction: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '射频单元应用模式', '使用的RRU', '关联的基带设备'],
@@ -155,6 +261,44 @@ async function run(): Promise<void> {
         ['30', '5005', 'SDR', 'ENBFunctionFDD=5,ECellEquipmentFunction=6', '6', '0', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
         // NE 5006
         ['30', '5006', 'SDR', 'ENBFunctionFDD=6,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5007 (RRU51/52 via FS ref Slot 6; RRU53 direct on Slot 7)
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5008
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=4', '4', '0', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=5', '5', '0', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,ECellEquipmentFunction=6', '6', '0', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        // NE 5009
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=3'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=4', '4', '0', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=5', '5', '0', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=6', '6', '0', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=3'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=7', '7', '0', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,ECellEquipmentFunction=8', '8', '0', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        // NE 5010
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=4', '4', '0', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=5', '5', '0', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,ECellEquipmentFunction=6', '6', '0', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        // NE 5011
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=3'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=4', '4', '0', 'Equipment=1,Rack=54,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=4'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=5', '5', '0', 'Equipment=1,Rack=55,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=6', '6', '0', 'Equipment=1,Rack=56,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=7', '7', '0', 'Equipment=1,Rack=57,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=3'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=8', '8', '0', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=4'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=9', '9', '0', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=10', '10', '0', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
       ],
       EUtranCellFDD: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '用户标识', '小区标识', '基带资源配置', '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)', '频段指示', '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)'],
@@ -179,6 +323,34 @@ async function run(): Promise<void> {
         ['30', '5005', 'SDR', 'ENBFunctionFDD=5,EUtranCellFDD=3', '3', 'S5-SC3', '3', 'ENBFunctionFDD=5,ECellEquipmentFunction=5;ENBFunctionFDD=5,ECellEquipmentFunction=6', '1755', '1850', '3', '5', '5'],
         // NE 5006
         ['30', '5006', 'SDR', 'ENBFunctionFDD=6,EUtranCellFDD=1', '1', 'S6-Cell1', '1', 'ENBFunctionFDD=6,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        // NE 5007
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,EUtranCellFDD=1', '1', 'S7-FS-Cell1', '1', 'ENBFunctionFDD=7,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,EUtranCellFDD=2', '2', 'S7-FS-Cell2', '2', 'ENBFunctionFDD=7,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5007', 'SDR', 'ENBFunctionFDD=7,EUtranCellFDD=3', '3', 'S7-Direct-Cell3', '3', 'ENBFunctionFDD=7,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        // NE 5008: Slot 2 = [1, 1], Slot 3 = [SC2], Slot 4 = [SC2]
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,EUtranCellFDD=1', '1', 'S8-Cell1', '1', 'ENBFunctionFDD=8,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,EUtranCellFDD=2', '2', 'S8-Cell2', '2', 'ENBFunctionFDD=8,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,EUtranCellFDD=3', '3', 'S8-SC1', '3', 'ENBFunctionFDD=8,ECellEquipmentFunction=3;ENBFunctionFDD=8,ECellEquipmentFunction=4', '1755', '1850', '3', '5', '5'],
+        ['30', '5008', 'SDR', 'ENBFunctionFDD=8,EUtranCellFDD=4', '4', 'S8-SC2', '4', 'ENBFunctionFDD=8,ECellEquipmentFunction=5;ENBFunctionFDD=8,ECellEquipmentFunction=6', '1755', '1850', '3', '5', '5'],
+        // NE 5009: Slot 2 = [SC2, 1], Slot 3 = [SC2, 1], Slot 4 = [SC2]
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,EUtranCellFDD=1', '1', 'S9-SC1', '1', 'ENBFunctionFDD=9,ECellEquipmentFunction=1;ENBFunctionFDD=9,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,EUtranCellFDD=2', '2', 'S9-Single1', '2', 'ENBFunctionFDD=9,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,EUtranCellFDD=3', '3', 'S9-SC2', '3', 'ENBFunctionFDD=9,ECellEquipmentFunction=4;ENBFunctionFDD=9,ECellEquipmentFunction=5', '1755', '1850', '3', '5', '5'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,EUtranCellFDD=4', '4', 'S9-Single2', '4', 'ENBFunctionFDD=9,ECellEquipmentFunction=6', '1755', '1850', '3', '5', '5'],
+        ['30', '5009', 'SDR', 'ENBFunctionFDD=9,EUtranCellFDD=5', '5', 'S9-SC3', '5', 'ENBFunctionFDD=9,ECellEquipmentFunction=7;ENBFunctionFDD=9,ECellEquipmentFunction=8', '1755', '1850', '3', '5', '5'],
+        // NE 5010: Slot 2 = [1, 1], Slot 3 = [1, 1], Slot 4 = [1, 1] (cap=4 -> both Slot 4 moves should consolidate onto 1 board!)
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=1', '1', 'S10-Cell1', '1', 'ENBFunctionFDD=10,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=2', '2', 'S10-Cell2', '2', 'ENBFunctionFDD=10,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=3', '3', 'S10-Cell3', '3', 'ENBFunctionFDD=10,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=4', '4', 'S10-Cell4', '4', 'ENBFunctionFDD=10,ECellEquipmentFunction=4', '1755', '1850', '3', '5', '5'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=5', '5', 'S10-Cell5', '5', 'ENBFunctionFDD=10,ECellEquipmentFunction=5', '1755', '1850', '3', '5', '5'],
+        ['30', '5010', 'SDR', 'ENBFunctionFDD=10,EUtranCellFDD=6', '6', 'S10-Cell6', '6', 'ENBFunctionFDD=10,ECellEquipmentFunction=6', '1755', '1850', '3', '5', '5'],
+        // NE 5011: Slot 2 = [SC3, 1], Slot 3 = [SC3, 1], Slot 4 = [SC2]
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=1', '1', 'S11-SC3A', '1', 'ENBFunctionFDD=11,ECellEquipmentFunction=1;ENBFunctionFDD=11,ECellEquipmentFunction=2;ENBFunctionFDD=11,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=2', '2', 'S11-Single1', '2', 'ENBFunctionFDD=11,ECellEquipmentFunction=4', '1755', '1850', '3', '5', '5'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=3', '3', 'S11-SC3B', '3', 'ENBFunctionFDD=11,ECellEquipmentFunction=5;ENBFunctionFDD=11,ECellEquipmentFunction=6;ENBFunctionFDD=11,ECellEquipmentFunction=7', '1755', '1850', '3', '5', '5'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=4', '4', 'S11-Single2', '4', 'ENBFunctionFDD=11,ECellEquipmentFunction=8', '1755', '1850', '3', '5', '5'],
+        ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=5', '5', 'S11-SC2', '5', 'ENBFunctionFDD=11,ECellEquipmentFunction=9;ENBFunctionFDD=11,ECellEquipmentFunction=10', '1755', '1850', '3', '5', '5'],
       ],
     });
 
@@ -196,6 +368,8 @@ async function run(): Promise<void> {
       sdr_capacity: [
         ['单板功能模式', '支持能力'],
         ['M_FDL3', 'FDL_3_20;NB_3_0.18'],
+        ['M_FDL4', 'FDL_4_20;NB_3_0.18'],
+        ['M_FDL5', 'FDL_5_20;NB_3_0.18'],
       ],
     });
 
@@ -271,8 +445,58 @@ async function run(): Promise<void> {
     assert.equal(Number(c6['总计可退旧板数']), 1);
     assert.equal(String(c6['核查结论']), '已有空板可直接拔出');
 
+    // Case 7: Optimizer prefers reclaiming FS board (0 fibers) over direct-fiber board (1 fiber) even though FS board has more cells!
+    const c7 = byNe('5007');
+    assert.ok(c7);
+    assert.equal(Number(c7['腾挪新增可退板数']), 1);
+    assert.equal(Number(c7['需倒纤总根数']), 0, 'Must keep direct-fiber Slot 7 and soft-move FS Slot 6');
+    assert.equal(String(c7['核查结论']), '可腾挪退板(纯软调/FS)');
+    assert.ok(String(c7['建议保留板']).includes('R1_S7'), 'Slot 7 should be retained');
+    assert.ok(String(c7['建议拔出退旧板']).includes('R1_S6'), 'Slot 6 (FS) should be reclaimed');
+
+    // Case 8: Optimal kept-board subset selection avoids rebalance completely!
+    const c8 = byNe('5008');
+    assert.ok(c8);
+    assert.equal(Number(c8['腾挪新增可退板数']), 1);
+    assert.equal(Number(c8['迁移步骤数']), 2, 'Only 2 standalone bundles on Slot 2 should move');
+    assert.equal(Number(c8['需倒纤总根数']), 2, 'Only 2 fibers should move (0 rebalance)');
+    assert.ok(String(c8['建议拔出退旧板']).includes('R1_S2'), 'Must reclaim Slot 2 instead of rebalancing supercells');
+    assert.ok(String(c8['核查说明']).includes('保留板零扰动'));
+
+    // Case 9: Same fiber/step cost -> optimizer prefers zero-rebalance subset [Slot 2, Slot 4] (draining Slot 3) over rebalancing [Slot 2, Slot 3]!
+    const c9 = byNe('5009');
+    assert.ok(c9);
+    assert.equal(Number(c9['腾挪新增可退板数']), 1);
+    assert.equal(Number(c9['迁移步骤数']), 2);
+    assert.equal(Number(c9['需倒纤总根数']), 3);
+    assert.ok(String(c9['核查说明']).includes('保留板零扰动'), 'Should prefer zero-rebalance when cost is tied');
+
+    // Case 10: Destination consolidation -> both bundles from reclaimed board move into ONE single destination board!
+    const c10 = byNe('5010');
+    assert.ok(c10);
+    assert.equal(Number(c10['腾挪新增可退板数']), 1);
+    assert.equal(Number(c10['迁移步骤数']), 2);
+    const p10 = planRes.rows.filter((r) => String(r['网元ID']) === '5010');
+    assert.equal(p10.length, 2);
+    const distinctDst10 = new Set(p10.map((r) => String(r['目标板件(迁入保留)'])));
+    assert.equal(distinctDst10.size, 1, 'Moves from one reclaimed board should consolidate onto 1 target board');
+
+    // Case 11: Stage B Min-Cost B&B finds strictly cheaper 3-fiber / 2-step rebalance (vs 4-fiber zero-rebalance) and orders [先腾让] first!
+    const c11 = byNe('5011');
+    assert.ok(c11);
+    assert.equal(Number(c11['腾挪新增可退板数']), 1);
+    assert.equal(Number(c11['迁移步骤数']), 2, 'Exact B&B optimal rebalance takes only 2 steps');
+    assert.equal(Number(c11['需倒纤总根数']), 3, 'Exact B&B optimal rebalance beats 4-fiber zero-rebalance');
+    const p11 = planRes.rows.filter((r) => String(r['网元ID']) === '5011');
+    assert.equal(p11.length, 2);
+    assert.equal(Number(p11[0]['执行顺序']), 1);
+    assert.ok(String(p11[0]['迁移方式']).includes('[先腾让]'), 'Prerequisite rebalance step must execute first');
+    assert.equal(Number(p11[0]['需倒纤数']), 1);
+    assert.equal(Number(p11[1]['执行顺序']), 2);
+    assert.equal(Number(p11[1]['需倒纤数']), 2);
+
     console.log(
-      '  ✓ All 6 SDR reclaim + CFS(7->1,8->2) + FS(0-port) + supercell atomic packing cases verified!'
+      '  ✓ All 11 SDR reclaim + min-step optimizer + CFS/FS + supercell atomic packing cases verified!'
     );
     console.log('\nALL SDR RECLAIM & CFS/FS TESTS PASSED ✓');
   } finally {

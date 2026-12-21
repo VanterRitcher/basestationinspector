@@ -30,9 +30,9 @@ const outPorts = computed(() =>
 );
 
 function portTopPercent(index: number, total: number): string {
-  if (total <= 1) return '42%';
-  const start = 22;
-  const end = 62;
+  if (total <= 1) return '44%';
+  const start = 16;
+  const end = 78;
   const pct = start + ((end - start) * index) / (total - 1);
   return `${pct.toFixed(1)}%`;
 }
