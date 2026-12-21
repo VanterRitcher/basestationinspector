@@ -18,7 +18,7 @@ async function main() {
 
   console.log('[test] 1. Preflight scanning & smart header detection...');
   const engine = new InMemoryDuckDBEngine();
-  const pf = engine.preflight(sqlPath, dataFilePaths);
+  const pf = await engine.preflight(sqlPath, dataFilePaths);
 
   assert.equal(pf.template.sources.length, 5, 'Should parse 5 @source directives');
   assert.equal(pf.template.checksCount, 3, 'Should parse 3 @check directives');
@@ -112,7 +112,7 @@ async function main() {
 
   console.log('[test] 5. Optional source fallback (0-row shell table without raw_prru_link)...');
   const partialFiles = dataFilePaths.filter((p) => !p.includes('pRRU'));
-  const pf2 = engine.preflight(sqlPath, partialFiles);
+  const pf2 = await engine.preflight(sqlPath, partialFiles);
   const prruMatch = pf2.mappings.find((m) => m.directive.table === 'raw_prru_link');
   assert.equal(prruMatch?.status, 'OPTIONAL_EMPTY');
   const summary2 = await engine.executeBuild(

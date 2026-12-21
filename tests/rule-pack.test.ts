@@ -279,7 +279,7 @@ ne_panels:
     );
 
     console.log('[pack-test] 2. Running preflight + executeBuild on Rule Pack folder...');
-    const preflight = engine.preflight(packDir, [itbbuPath, dictPath]);
+    const preflight = await engine.preflight(packDir, [itbbuPath, dictPath]);
     assert.equal(preflight.template.templateKind, 'rule-pack');
     assert.equal(preflight.template.rulePackMeta?.id, 'demo-mo-audit');
     assert.equal(preflight.mappings.length, 1);

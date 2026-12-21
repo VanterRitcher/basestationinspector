@@ -10,10 +10,12 @@ import type {
   SourceMatchItem,
   TableRoleKind,
 } from '@shared/types';
+import { FastXlsxSession } from './fastXlsxReader';
 
 export interface ParsedSheetData {
   candidate: SheetCandidate;
   rawRows: string[][];
+  isSampleOnly?: boolean;
 }
 
 export interface ExtractedTableRows {
@@ -422,8 +424,147 @@ function enrichWorkbookCandidates(
   }
 }
 
+const PREFLIGHT_SAMPLE_ROWS = 25;
+
 /**
- * Scans one CSV or Excel file and returns all SheetCandidates (1 for CSV, N for multi-sheet Excel).
+ * High-speed, constant-memory async preflight scanner.
+ * - For `.xlsx`: uses random-access streaming (`yauzl + saxes`), reading full `index` sheet
+ *   and ONLY top 25 rows of every other sheet (aborting decompression immediately).
+ * - For `.xls`: uses SheetJS with `sheetRows: 25, raw: true` (skipping styles/formulas).
+ * - For `.csv`/`.txt`: parses CSV text cleanly.
+ */
+export async function scanFileToCandidatesAsync(
+  filePath: string,
+  explicitPlatform?: PlatformKind
+): Promise<ParsedSheetData[]> {
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    throw new Error(`数据文件列表中包含了文件夹而非数据文件，请移除：${filePath}`);
+  }
+  const fileName = path.basename(filePath);
+  const ext = path.extname(filePath).toLowerCase();
+
+  if (ext === '.csv' || ext === '.txt') {
+    return scanFileToCandidates(filePath, explicitPlatform);
+  }
+
+  if (ext === '.xlsx') {
+    const session = await FastXlsxSession.open(filePath);
+    try {
+      const results: ParsedSheetData[] = [];
+      for (const sInfo of session.sheets) {
+        const isIndexSheet = sInfo.name.trim().toLowerCase() === 'index';
+        const sampleRows: string[][] = [];
+        let maxRowSeen = 0;
+
+        const { dimensionRows, rowsEmitted } = await session.streamSheet(
+          sInfo.name,
+          (rowNum, values) => {
+            if (isIndexSheet) {
+              while (sampleRows.length < rowNum - 1) sampleRows.push([]);
+              sampleRows[rowNum - 1] = values;
+            } else if (rowNum <= PREFLIGHT_SAMPLE_ROWS) {
+              while (sampleRows.length < rowNum - 1) sampleRows.push([]);
+              sampleRows[rowNum - 1] = values;
+            }
+            if (rowNum > maxRowSeen) maxRowSeen = rowNum;
+          },
+          isIndexSheet ? undefined : { maxRows: PREFLIGHT_SAMPLE_ROWS }
+        );
+
+        const headerRowIndex = detectDefaultHeaderRow(sampleRows);
+        const headers = (sampleRows[headerRowIndex] ?? []).map((h) => h.trim());
+
+        let estimatedRowCount = 0;
+        if (dimensionRows > headerRowIndex + 1) {
+          estimatedRowCount = dimensionRows - (headerRowIndex + 1);
+        } else {
+          for (let r = headerRowIndex + 1; r < sampleRows.length; r++) {
+            if (isRowNonEmpty(sampleRows[r] ?? [])) estimatedRowCount++;
+          }
+          if (!isIndexSheet && rowsEmitted >= PREFLIGHT_SAMPLE_ROWS && maxRowSeen > sampleRows.length) {
+            estimatedRowCount = Math.max(estimatedRowCount, maxRowSeen - (headerRowIndex + 1));
+          }
+        }
+
+        const candidate: SheetCandidate = {
+          id: `${filePath}::${sInfo.name}`,
+          filePath,
+          fileName,
+          sheetName: sInfo.name,
+          displayName: `${fileName} [${sInfo.name}]`,
+          fileType: 'excel',
+          encoding: 'Excel Workbook (Stream)',
+          headerRowIndex,
+          headers,
+          previewRows: sampleRows.slice(0, MAX_HEADER_SCAN_ROWS),
+          estimatedRowCount,
+        };
+        results.push({ candidate, rawRows: sampleRows, isSampleOnly: !isIndexSheet });
+      }
+      enrichWorkbookCandidates(results, explicitPlatform);
+      return results;
+    } finally {
+      session.close();
+    }
+  }
+
+  if (ext === '.xls') {
+    const workbook = XLSX.readFile(filePath, {
+      raw: true,
+      cellDates: false,
+      cellStyles: false,
+      cellFormula: false,
+      cellHTML: false,
+      sheetRows: PREFLIGHT_SAMPLE_ROWS,
+    });
+    const results: ParsedSheetData[] = [];
+    for (const sheetName of workbook.SheetNames) {
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) continue;
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+        blankrows: true,
+      });
+      const rawRows = matrix.map((row) =>
+        Array.isArray(row) ? row.map(normalizeCell) : [normalizeCell(row)]
+      );
+      const headerRowIndex = detectDefaultHeaderRow(rawRows);
+      const headers = (rawRows[headerRowIndex] ?? []).map((h) => h.trim());
+      let estimatedRowCount = 0;
+      const ref = sheet['!ref'];
+      if (ref) {
+        const range = XLSX.utils.decode_range(ref);
+        estimatedRowCount = Math.max(0, range.e.r - headerRowIndex);
+      } else {
+        for (let r = headerRowIndex + 1; r < rawRows.length; r++) {
+          if (isRowNonEmpty(rawRows[r])) estimatedRowCount++;
+        }
+      }
+      const candidate: SheetCandidate = {
+        id: `${filePath}::${sheetName}`,
+        filePath,
+        fileName,
+        sheetName,
+        displayName: `${fileName} [${sheetName}]`,
+        fileType: 'excel',
+        encoding: 'Excel 97-2003 (.xls)',
+        headerRowIndex,
+        headers,
+        previewRows: rawRows.slice(0, MAX_HEADER_SCAN_ROWS),
+        estimatedRowCount,
+      };
+      results.push({ candidate, rawRows, isSampleOnly: sheetName.trim().toLowerCase() !== 'index' });
+    }
+    enrichWorkbookCandidates(results, explicitPlatform);
+    return results;
+  }
+
+  throw new Error(`不支持的文件格式: ${fileName}（仅支持 .csv / .xlsx / .xls）`);
+}
+
+/**
+ * Scans one CSV or Excel file synchronously (legacy fallback for small files).
  */
 export function scanFileToCandidates(
   filePath: string,
@@ -874,6 +1015,130 @@ export function matchDirectivesToCandidates(
   }
 
   return matches;
+}
+
+export function sanitizeHeaderList(rawHeaderRow: string[]): string[] {
+  const headers: string[] = [];
+  const used = new Map<string, number>();
+  for (let c = 0; c < rawHeaderRow.length; c++) {
+    let base = (rawHeaderRow[c] ?? '').trim();
+    if (!base) {
+      base = `col_${c + 1}`;
+    }
+    if (base === '_source_file' || base === '_row_num') {
+      base = `${base}_src`;
+    }
+    const count = used.get(base) ?? 0;
+    used.set(base, count + 1);
+    headers.push(count === 0 ? base : `${base}_${count + 1}`);
+  }
+  return headers;
+}
+
+/**
+ * Resolves exact sanitized column headers at `headerRowIndex` without loading the full sheet.
+ */
+export async function resolveSheetHeadersAsync(
+  parsed: ParsedSheetData,
+  headerRowIndex: number,
+  xlsxSession?: FastXlsxSession
+): Promise<string[]> {
+  if (headerRowIndex < parsed.rawRows.length && parsed.rawRows[headerRowIndex]?.length > 0) {
+    return sanitizeHeaderList(parsed.rawRows[headerRowIndex]);
+  }
+  const { filePath, sheetName } = parsed.candidate;
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.xlsx') {
+    const ownSession = !xlsxSession;
+    const session = xlsxSession ?? (await FastXlsxSession.open(filePath));
+    try {
+      let foundRow: string[] = [];
+      await session.streamSheet(
+        sheetName,
+        (rowNum, values) => {
+          if (rowNum === headerRowIndex + 1) foundRow = values;
+        },
+        { maxRows: headerRowIndex + 2 }
+      );
+      return sanitizeHeaderList(foundRow);
+    } finally {
+      if (ownSession) session.close();
+    }
+  }
+  return sanitizeHeaderList(parsed.rawRows[headerRowIndex] ?? []);
+}
+
+/**
+ * Streams data rows of one sheet (after `headerRowIndex`) directly to `onRow`,
+ * using constant memory for `.xlsx` files via `FastXlsxSession`.
+ */
+export async function streamSheetRowsAsync(
+  parsed: ParsedSheetData,
+  headerRowIndex: number,
+  onRow: (values: string[], sourceFile: string, rowNum: number) => void,
+  xlsxSession?: FastXlsxSession
+): Promise<{ sourceLabel: string; rowCount: number }> {
+  const { candidate } = parsed;
+  const sourceLabel =
+    candidate.fileType === 'excel'
+      ? `${candidate.fileName} [${candidate.sheetName}]`
+      : candidate.fileName;
+
+  const ext = path.extname(candidate.filePath).toLowerCase();
+
+  if (ext === '.xlsx') {
+    const ownSession = !xlsxSession;
+    const session = xlsxSession ?? (await FastXlsxSession.open(candidate.filePath));
+    let rowCount = 0;
+    try {
+      await session.streamSheet(candidate.sheetName, (rowNum, values) => {
+        if (rowNum <= headerRowIndex + 1) return;
+        if (!isRowNonEmpty(values)) return;
+        onRow(values, sourceLabel, rowNum);
+        rowCount++;
+      });
+    } finally {
+      if (ownSession) session.close();
+    }
+    return { sourceLabel, rowCount };
+  }
+
+  if (ext === '.xls') {
+    const workbook = XLSX.readFile(candidate.filePath, {
+      raw: true,
+      cellDates: false,
+      cellStyles: false,
+      cellFormula: false,
+      cellHTML: false,
+      sheets: [candidate.sheetName],
+    });
+    const sheet = workbook.Sheets[candidate.sheetName];
+    let rowCount = 0;
+    if (sheet) {
+      const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+        header: 1,
+        defval: '',
+        blankrows: true,
+      });
+      for (let r = headerRowIndex + 1; r < matrix.length; r++) {
+        const raw = Array.isArray(matrix[r]) ? matrix[r].map(normalizeCell) : [normalizeCell(matrix[r])];
+        if (!isRowNonEmpty(raw)) continue;
+        onRow(raw, sourceLabel, r + 1);
+        rowCount++;
+      }
+    }
+    return { sourceLabel, rowCount };
+  }
+
+  // CSV / TXT (already parsed in memory)
+  let rowCount = 0;
+  for (let r = headerRowIndex + 1; r < parsed.rawRows.length; r++) {
+    const row = parsed.rawRows[r] ?? [];
+    if (!isRowNonEmpty(row)) continue;
+    onRow(row, sourceLabel, r + 1);
+    rowCount++;
+  }
+  return { sourceLabel, rowCount };
 }
 
 /**

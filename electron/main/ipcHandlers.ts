@@ -142,6 +142,8 @@ export function registerIpcHandlers(
     }
   );
 
+  const HEAVY_RPC_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes for large multi-file 150MB+ Excel ingestion/export
+
   ipcMain.handle(
     IPC_CHANNELS.PREFLIGHT,
     async (
@@ -152,7 +154,7 @@ export function registerIpcHandlers(
         filePlatformHints?: Record<string, PlatformKind>;
       }
     ): Promise<PreflightResult> => {
-      return workerManager.call<PreflightResult>('preflight', params);
+      return workerManager.call<PreflightResult>('preflight', params, HEAVY_RPC_TIMEOUT_MS);
     }
   );
 
@@ -162,7 +164,11 @@ export function registerIpcHandlers(
       _event,
       params: { sqlPath: string; mappings: ConfirmedSourceMapping[] }
     ): Promise<BuildSummary> => {
-      const summary = await workerManager.call<BuildSummary>('executeBuild', params);
+      const summary = await workerManager.call<BuildSummary>(
+        'executeBuild',
+        params,
+        HEAVY_RPC_TIMEOUT_MS
+      );
       workerManager.setSessionId(summary.sessionId);
       return summary;
     }
@@ -174,7 +180,11 @@ export function registerIpcHandlers(
       _event,
       params: { dataFilePaths: string[]; filePlatformHints?: Record<string, PlatformKind> }
     ): Promise<BuildSummary> => {
-      const summary = await workerManager.call<BuildSummary>('executeMoDiscovery', params);
+      const summary = await workerManager.call<BuildSummary>(
+        'executeMoDiscovery',
+        params,
+        HEAVY_RPC_TIMEOUT_MS
+      );
       workerManager.setSessionId(summary.sessionId);
       return summary;
     }
@@ -251,10 +261,14 @@ export function registerIpcHandlers(
         outputPath = saveRes.filePath;
       }
 
-      return workerManager.call<ExportResult>('exportExcel', {
-        datasetIds: req.datasetIds,
-        outputPath,
-      });
+      return workerManager.call<ExportResult>(
+        'exportExcel',
+        {
+          datasetIds: req.datasetIds,
+          outputPath,
+        },
+        HEAVY_RPC_TIMEOUT_MS
+      );
     }
   );
 

@@ -18,7 +18,7 @@ async function main() {
 
   console.log('[itbbu-test] 1. Preflight worksheet-name indexing (ignoring arbitrary file names & unused sheets)...');
   const engine = new InMemoryDuckDBEngine();
-  const pf = engine.preflight(sqlPath, dataFilePaths);
+  const pf = await engine.preflight(sqlPath, dataFilePaths);
 
   assert.equal(pf.template.templateName, 'itbbu信息核查');
   assert.equal(pf.template.sources.length, 11, 'Should parse 11 @source worksheet directives (with CPList, without bp_cap)');

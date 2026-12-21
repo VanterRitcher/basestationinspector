@@ -1,5 +1,6 @@
 import { DuckDBInstance, type DuckDBConnection } from '@duckdb/node-api';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type {
   AlertItem,
   BuildSummary,
@@ -37,11 +38,13 @@ import type {
 } from '@shared/types';
 import { parseSqlTemplateFile } from './sqlParser';
 import {
-  extractRowsFromSheet,
   matchDirectivesToCandidates,
-  scanFileToCandidates,
+  resolveSheetHeadersAsync,
+  scanFileToCandidatesAsync,
+  streamSheetRowsAsync,
   type ParsedSheetData,
 } from './fileLoader';
+import { FastXlsxSession } from './fastXlsxReader';
 import {
   buildMoTreeInDuckDB,
   createFallbackNeListFromMoSeed,
@@ -213,16 +216,16 @@ export class InMemoryDuckDBEngine {
     return this.conn;
   }
 
-  public preflight(
+  public async preflight(
     sqlPath: string,
     dataFilePaths: string[],
     filePlatformHints?: Record<string, PlatformKind>
-  ): PreflightResult {
+  ): Promise<PreflightResult> {
     this.cachedSheets.clear();
     this.filePlatformHints = filePlatformHints ? { ...filePlatformHints } : {};
     const allParsedSheets: ParsedSheetData[] = [];
     for (const fp of dataFilePaths) {
-      const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
+      const sheets = await scanFileToCandidatesAsync(fp, this.filePlatformHints[fp]);
       for (const item of sheets) {
         this.cachedSheets.set(item.candidate.id, item);
         allParsedSheets.push(item);
@@ -267,131 +270,218 @@ export class InMemoryDuckDBEngine {
   private async loadSourceDirectives(
     conn: DuckDBConnection,
     sources: SourceDirective[],
-    confirmedMappings: ConfirmedSourceMapping[]
+    confirmedMappings: ConfirmedSourceMapping[],
+    xlsxSessions?: Map<string, FastXlsxSession>,
+    reusableMoTables?: Map<string, { tableName: string; headers: string[]; headerRowIndex: number }>
   ): Promise<BuildSummary['loadedTables']> {
     const mappingByTable = new Map<string, ConfirmedSourceMapping>();
     for (const m of confirmedMappings) {
       mappingByTable.set(m.table, m);
     }
 
+    const ownSessions = !xlsxSessions;
+    const sessionMap = xlsxSessions ?? new Map<string, FastXlsxSession>();
+    const getSessionFor = async (fp: string): Promise<FastXlsxSession | undefined> => {
+      if (path.extname(fp).toLowerCase() !== '.xlsx') return undefined;
+      let sess = sessionMap.get(fp);
+      if (!sess) {
+        sess = await FastXlsxSession.open(fp);
+        sessionMap.set(fp, sess);
+      }
+      return sess;
+    };
+
     const loadedTables: BuildSummary['loadedTables'] = [];
 
-    for (const directive of sources) {
-      const mapping = mappingByTable.get(directive.table);
-      const candidateIds =
-        mapping?.candidateIds && mapping.candidateIds.length > 0
-          ? mapping.candidateIds.filter(Boolean)
-          : mapping?.candidateId
-            ? [mapping.candidateId]
-            : [];
+    try {
+      for (const directive of sources) {
+        const mapping = mappingByTable.get(directive.table);
+        const candidateIds =
+          mapping?.candidateIds && mapping.candidateIds.length > 0
+            ? mapping.candidateIds.filter(Boolean)
+            : mapping?.candidateId
+              ? [mapping.candidateId]
+              : [];
 
-      if (candidateIds.length === 0) {
-        if (!directive.optional) {
-          throw new Error(`缺少必需数据源表 "${directive.table}"，请在预检弹窗中指定对应工作表`);
+        if (candidateIds.length === 0) {
+          if (!directive.optional) {
+            throw new Error(`缺少必需数据源表 "${directive.table}"，请在预检弹窗中指定对应工作表`);
+          }
+
+          const cols =
+            directive.fallbackCols.length > 0
+              ? directive.fallbackCols
+              : directive.mustCols.length > 0
+                ? directive.mustCols
+                : ['placeholder'];
+
+          const colDefs = [
+            ...cols.map((c) => `${quoteIdent(c)} VARCHAR`),
+            `${quoteIdent('_source_file')} VARCHAR`,
+            `${quoteIdent('_row_num')} INTEGER`,
+          ];
+          await conn.run(
+            `CREATE OR REPLACE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
+          );
+          loadedTables.push({
+            table: directive.table,
+            sourceLabel: '（可选缺省空壳表）',
+            rowCount: 0,
+            isFallbackEmpty: true,
+          });
+          continue;
         }
 
-        const cols =
-          directive.fallbackCols.length > 0
-            ? directive.fallbackCols
-            : directive.mustCols.length > 0
-              ? directive.mustCols
-              : ['placeholder'];
+        // Resolve candidate metadata & headers without buffering full sheet rows in JS RAM
+        const resolvedSources: Array<{
+          cid: string;
+          sheetData: ParsedSheetData;
+          headerRowIndex: number;
+          headers: string[];
+          reusableTable?: { tableName: string; headers: string[] };
+        }> = [];
+        const unifiedHeaderSet = new Set<string>();
+
+        for (let idx = 0; idx < candidateIds.length; idx++) {
+          const cid = candidateIds[idx];
+          let sheetData = this.cachedSheets.get(cid);
+          if (!sheetData) {
+            const [filePath] = cid.split('::');
+            const rescanned = await scanFileToCandidatesAsync(
+              filePath,
+              this.filePlatformHints[filePath]
+            );
+            for (const s of rescanned) {
+              this.cachedSheets.set(s.candidate.id, s);
+            }
+            sheetData = this.cachedSheets.get(cid);
+          }
+          if (!sheetData) {
+            throw new Error(`无法读取已映射的数据源候选: ${cid}`);
+          }
+          const headerRowIndex =
+            mapping?.headerRowByCandidate?.[cid] ??
+            (idx === 0 ? mapping?.headerRowIndex : undefined) ??
+            sheetData.candidate.headerRowIndex;
+
+          const reusable = reusableMoTables?.get(cid);
+          let headers: string[];
+          let canReuse = false;
+          if (reusable && reusable.headerRowIndex === headerRowIndex) {
+            headers = reusable.headers;
+            canReuse = true;
+          } else {
+            const sess = await getSessionFor(sheetData.candidate.filePath);
+            headers = await resolveSheetHeadersAsync(sheetData, headerRowIndex, sess);
+          }
+
+          for (const h of headers) {
+            if (h && h !== '_source_file' && h !== '_row_num') {
+              unifiedHeaderSet.add(h);
+            }
+          }
+          resolvedSources.push({
+            cid,
+            sheetData,
+            headerRowIndex,
+            headers,
+            reusableTable: canReuse ? { tableName: reusable!.tableName, headers } : undefined,
+          });
+        }
+
+        for (const fc of directive.fallbackCols) {
+          if (fc && fc !== '_source_file' && fc !== '_row_num') {
+            unifiedHeaderSet.add(fc);
+          }
+        }
+        const unifiedHeaders = Array.from(unifiedHeaderSet);
+        if (unifiedHeaders.length === 0) {
+          throw new Error(`源表 "${directive.table}" 未检测到有效表头`);
+        }
 
         const colDefs = [
-          ...cols.map((c) => `${quoteIdent(c)} VARCHAR`),
+          ...unifiedHeaders.map((h) => `${quoteIdent(h)} VARCHAR`),
           `${quoteIdent('_source_file')} VARCHAR`,
           `${quoteIdent('_row_num')} INTEGER`,
         ];
+
         await conn.run(
           `CREATE OR REPLACE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
         );
+
+        let totalRowsLoaded = 0;
+        let firstSourceLabel = '';
+
+        // 1) Zero-copy in-DuckDB INSERT for any sheet already streamed into an MO/DICT table
+        for (const src of resolvedSources) {
+          if (!src.reusableTable) continue;
+          const availSet = new Set(src.reusableTable.headers);
+          const selectCols = [
+            ...unifiedHeaders.map((h) => (availSet.has(h) ? quoteIdent(h) : `''`)),
+            `${quoteIdent('_source_file')}`,
+            `${quoteIdent('_row_num')}`,
+          ];
+          await conn.run(
+            `INSERT INTO ${quoteIdent(directive.table)} SELECT ${selectCols.join(', ')} FROM ${quoteIdent(src.reusableTable.tableName)}`
+          );
+          const cntReader = await conn.runAndReadAll(
+            `SELECT COUNT(*) AS cnt FROM ${quoteIdent(src.reusableTable.tableName)}`
+          );
+          totalRowsLoaded += toNumber(cntReader.getRowObjectsJson()[0]?.cnt, 0);
+          if (!firstSourceLabel) firstSourceLabel = src.sheetData.candidate.displayName;
+        }
+
+        // 2) Streaming direct-to-DuckDB Appender for remaining sheets (zero full-sheet JS arrays!)
+        const toStream = resolvedSources.filter((s) => !s.reusableTable);
+        if (toStream.length > 0) {
+          const appender = await conn.createAppender(directive.table);
+          try {
+            for (const src of toStream) {
+              const idxByCol = new Map<string, number>();
+              src.headers.forEach((h, i) => idxByCol.set(h, i));
+              const headerSrcIndices = unifiedHeaders.map((h) => idxByCol.get(h) ?? -1);
+              const sess = await getSessionFor(src.sheetData.candidate.filePath);
+
+              const streamRes = await streamSheetRowsAsync(
+                src.sheetData,
+                src.headerRowIndex,
+                (rowVals, sourceFile, rowNum) => {
+                  for (let ci = 0; ci < headerSrcIndices.length; ci++) {
+                    const sIdx = headerSrcIndices[ci];
+                    appender.appendVarchar(sIdx >= 0 ? (rowVals[sIdx] ?? '') : '');
+                  }
+                  appender.appendVarchar(sourceFile);
+                  appender.appendInteger(rowNum);
+                  appender.endRow();
+                  totalRowsLoaded++;
+                },
+                sess
+              );
+              if (!firstSourceLabel) firstSourceLabel = streamRes.sourceLabel;
+            }
+            appender.flushSync();
+          } finally {
+            appender.closeSync();
+          }
+        }
+
+        const sourceLabel =
+          resolvedSources.length === 1
+            ? firstSourceLabel || resolvedSources[0].sheetData.candidate.displayName
+            : `${firstSourceLabel || resolvedSources[0].sheetData.candidate.displayName} 等 ${resolvedSources.length} 个同名表`;
+
         loadedTables.push({
           table: directive.table,
-          sourceLabel: '（可选缺省空壳表）',
-          rowCount: 0,
-          isFallbackEmpty: true,
+          sourceLabel,
+          rowCount: totalRowsLoaded,
+          isFallbackEmpty: false,
         });
-        continue;
       }
-
-      const extractedBatches = candidateIds.map((cid, idx) => {
-        let sheetData = this.cachedSheets.get(cid);
-        if (!sheetData) {
-          const [filePath] = cid.split('::');
-          const rescanned = scanFileToCandidates(filePath, this.filePlatformHints[filePath]);
-          for (const s of rescanned) {
-            this.cachedSheets.set(s.candidate.id, s);
-          }
-          sheetData = this.cachedSheets.get(cid);
-        }
-        if (!sheetData) {
-          throw new Error(`无法读取已映射的数据源候选: ${cid}`);
-        }
-        const headerRowIndex =
-          mapping?.headerRowByCandidate?.[cid] ??
-          (idx === 0 ? mapping?.headerRowIndex : undefined) ??
-          sheetData.candidate.headerRowIndex;
-        return extractRowsFromSheet(sheetData, headerRowIndex);
-      });
-
-      const unifiedHeaderSet = new Set<string>();
-      for (const batch of extractedBatches) {
-        for (const h of batch.headers) unifiedHeaderSet.add(h);
+    } finally {
+      if (ownSessions) {
+        for (const s of sessionMap.values()) s.close();
+        sessionMap.clear();
       }
-      for (const fc of directive.fallbackCols) {
-        if (fc && fc !== '_source_file' && fc !== '_row_num') {
-          unifiedHeaderSet.add(fc);
-        }
-      }
-      const unifiedHeaders = Array.from(unifiedHeaderSet);
-      if (unifiedHeaders.length === 0) {
-        throw new Error(`源表 "${directive.table}" 未检测到有效表头`);
-      }
-
-      const colDefs = [
-        ...unifiedHeaders.map((h) => `${quoteIdent(h)} VARCHAR`),
-        `${quoteIdent('_source_file')} VARCHAR`,
-        `${quoteIdent('_row_num')} INTEGER`,
-      ];
-
-      await conn.run(
-        `CREATE OR REPLACE TABLE ${quoteIdent(directive.table)} (${colDefs.join(', ')})`
-      );
-
-      let totalRowsLoaded = 0;
-      const appender = await conn.createAppender(directive.table);
-      try {
-        for (const batch of extractedBatches) {
-          const idxByCol = new Map<string, number>();
-          batch.headers.forEach((h, i) => idxByCol.set(h, i));
-
-          for (const row of batch.rows) {
-            for (const colName of unifiedHeaders) {
-              const srcIdx = idxByCol.get(colName);
-              appender.appendVarchar(srcIdx !== undefined ? (row.values[srcIdx] ?? '') : '');
-            }
-            appender.appendVarchar(row.sourceFile);
-            appender.appendInteger(row.rowNum);
-            appender.endRow();
-            totalRowsLoaded++;
-          }
-        }
-        appender.flushSync();
-      } finally {
-        appender.closeSync();
-      }
-
-      const sourceLabel =
-        extractedBatches.length === 1
-          ? extractedBatches[0].sourceLabel
-          : `${extractedBatches[0].sourceLabel} 等 ${extractedBatches.length} 个同名表`;
-
-      loadedTables.push({
-        table: directive.table,
-        sourceLabel,
-        rowCount: totalRowsLoaded,
-        isFallbackEmpty: false,
-      });
     }
 
     return loadedTables;
@@ -540,14 +630,25 @@ export class InMemoryDuckDBEngine {
       }
     }
 
-    // 3. Index scanned sheets into MO tree tables so MO Browser is also available alongside SQL template
+    // 3. Index ONLY matched sheets into MO tree tables (avoids parsing unused huge sheets in 150MB+ files)
     this.moCatalog = [];
     this.moTreeSummary = [];
     let activePlatforms: PlatformKind[] = [];
     let discoveredMoCount = 0;
     let danglingRefCount = 0;
-    if (this.cachedSheets.size > 0) {
-      const moOut = await buildMoTreeInDuckDB(this.conn, Array.from(this.cachedSheets.values()), {
+    const matchedCidSet = new Set<string>();
+    for (const m of confirmedMappings) {
+      if (m.candidateId) matchedCidSet.add(m.candidateId);
+      if (m.candidateIds) {
+        for (const cid of m.candidateIds) if (cid) matchedCidSet.add(cid);
+      }
+    }
+    const sheetsToIndex =
+      matchedCidSet.size > 0
+        ? Array.from(this.cachedSheets.values()).filter((s) => matchedCidSet.has(s.candidate.id))
+        : Array.from(this.cachedSheets.values());
+    if (sheetsToIndex.length > 0) {
+      const moOut = await buildMoTreeInDuckDB(this.conn, sheetsToIndex, {
         buildFallbackNeList: false,
       });
       this.moCatalog = moOut.catalog;
@@ -615,7 +716,7 @@ export class InMemoryDuckDBEngine {
     if (dataFilePaths && dataFilePaths.length > 0) {
       this.cachedSheets.clear();
       for (const fp of dataFilePaths) {
-        const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
+        const sheets = await scanFileToCandidatesAsync(fp, this.filePlatformHints[fp]);
         for (const item of sheets) {
           this.cachedSheets.set(item.candidate.id, item);
         }
@@ -657,19 +758,56 @@ export class InMemoryDuckDBEngine {
     this.conn = await this.instance.connect();
     this.sessionId = crypto.randomUUID();
 
-    // 1. Build MO tree & catalog first so all native MO/DICT/EXT tables are available to SQL & YAML
-    const moOut = await buildMoTreeInDuckDB(this.conn, allParsedSheets, {
-      buildFallbackNeList: false,
-      customMoSchema: pack.moSchema,
-    });
-    this.moCatalog = moOut.catalog;
-    this.moTreeSummary = moOut.tree;
+    // Determine whether this Rule Pack is self-contained on its declared `manifest.sources`
+    // (like `rules/itbbu_sdr_inspection/`), allowing us to skip unused massive sheets in 150MB+ workbooks!
+    const referencesArbitraryMo =
+      pack.sources.length === 0 ||
+      pack.rules.some((r) => Boolean(r.moc || r.target_moc || r.join_moc)) ||
+      pack.viewsConfig.views.some((v) => Boolean(v.moc)) ||
+      pack.queries.some((q) => q.statements.some((s) => /\b(mo_|_mo_)/i.test(s.sql)));
 
-    // 2. Materialize explicit manifest.sources aliases (if any)
-    const aliasLoadedTables =
-      pack.sources.length > 0
-        ? await this.loadSourceDirectives(this.conn, pack.sources, effectiveMappings ?? [])
-        : [];
+    const mappedCandidateIds = new Set<string>();
+    for (const m of effectiveMappings ?? []) {
+      if (m.candidateId) mappedCandidateIds.add(m.candidateId);
+      if (m.candidateIds) {
+        for (const cid of m.candidateIds) if (cid) mappedCandidateIds.add(cid);
+      }
+    }
+
+    const sheetsForMoTree =
+      !referencesArbitraryMo && mappedCandidateIds.size > 0
+        ? allParsedSheets.filter((s) => mappedCandidateIds.has(s.candidate.id))
+        : allParsedSheets;
+
+    // Share open FastXlsxSessions across Step 1 + Step 2 so each .xlsx file is opened at most once
+    const sharedSessions = new Map<string, FastXlsxSession>();
+    let moOut: Awaited<ReturnType<typeof buildMoTreeInDuckDB>>;
+    let aliasLoadedTables: BuildSummary['loadedTables'];
+    try {
+      // 1. Stream required sheets ONCE into DuckDB MO/DICT tables & resolve MO ref edges inside DuckDB C++
+      moOut = await buildMoTreeInDuckDB(this.conn, sheetsForMoTree, {
+        buildFallbackNeList: false,
+        customMoSchema: pack.moSchema,
+        xlsxSessions: sharedSessions,
+      });
+      this.moCatalog = moOut.catalog;
+      this.moTreeSummary = moOut.tree;
+
+      // 2. Materialize explicit manifest.sources aliases (zero-copy in-DuckDB reuse from Step 1!)
+      aliasLoadedTables =
+        pack.sources.length > 0
+          ? await this.loadSourceDirectives(
+              this.conn,
+              pack.sources,
+              effectiveMappings ?? [],
+              sharedSessions,
+              moOut.candidateTableMap
+            )
+          : [];
+    } finally {
+      for (const s of sharedSessions.values()) s.close();
+      sharedSessions.clear();
+    }
 
     // Combine loaded table list (aliases first, then non-duplicate MO tables)
     const seenLoadedNames = new Set(aliasLoadedTables.map((t) => t.table));
@@ -935,7 +1073,7 @@ export class InMemoryDuckDBEngine {
     this.filePlatformHints = filePlatformHints ? { ...filePlatformHints } : {};
     const allParsedSheets: ParsedSheetData[] = [];
     for (const fp of dataFilePaths) {
-      const sheets = scanFileToCandidates(fp, this.filePlatformHints[fp]);
+      const sheets = await scanFileToCandidatesAsync(fp, this.filePlatformHints[fp]);
       for (const item of sheets) {
         this.cachedSheets.set(item.candidate.id, item);
         allParsedSheets.push(item);

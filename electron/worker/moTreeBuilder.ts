@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { DuckDBConnection } from '@duckdb/node-api';
 import type {
   MoCatalogEntry,
@@ -8,7 +9,12 @@ import type {
   ResultDatasetMeta,
   TableRoleKind,
 } from '@shared/types';
-import { extractRowsFromSheet, type ExtractedTableRows, type ParsedSheetData } from './fileLoader';
+import {
+  resolveSheetHeadersAsync,
+  streamSheetRowsAsync,
+  type ParsedSheetData,
+} from './fileLoader';
+import { FastXlsxSession } from './fastXlsxReader';
 
 function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
@@ -91,18 +97,6 @@ const NON_REF_COLUMNS = new Set([
 // Matches MO LDN strings such as "Equipment=1,ReplaceableUnit=VBP_1_8" or "SupportFunction=1,BpPoolFunction=BF_3"
 const LDN_TOKEN_RE = /^[A-Za-z][A-Za-z0-9_]*=[^,;=\s][^,;]*(?:,[A-Za-z][A-Za-z0-9_]*=[^,;=\s][^,;]*)*$/;
 
-// Sub-port/sub-device tail segments whose parent is the actual MO node in our tables
-const SUB_PORT_CLASSES = new Set([
-  'riport',
-  'rfport',
-  'fiberdevice',
-  'fiberdeviceset',
-  'gedevice',
-  'gedeviceset',
-  'bpdevice',
-  'bpdeviceset',
-]);
-
 interface ParsedLdnParts {
   parentLdn: string;
   moClass: string;
@@ -123,28 +117,6 @@ export function parseLdn(ldn: string): ParsedLdnParts {
     };
   }
   return { parentLdn, moClass: lastSeg, moId: lastSeg };
-}
-
-/**
- * Strips trailing port/sub-device segments (e.g. RiPort=OF1, FiberDeviceSet=1,FiberDevice=3)
- * so references resolve cleanly to the owning hardware MO node when port tables aren't loaded.
- */
-function stripSubPortSegments(rawLdn: string): string {
-  const segs = rawLdn
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  while (segs.length > 1) {
-    const last = segs[segs.length - 1];
-    const eq = last.indexOf('=');
-    const cls = eq > 0 ? last.slice(0, eq).trim().toLowerCase() : '';
-    if (SUB_PORT_CLASSES.has(cls)) {
-      segs.pop();
-    } else {
-      break;
-    }
-  }
-  return segs.join(',');
 }
 
 interface SheetGroup {
@@ -224,7 +196,10 @@ function groupParsedSheets(sheets: ParsedSheetData[]): SheetGroup[] {
   return Array.from(groups.values());
 }
 
-function detectLdnRefColumns(headers: string[], batches: ExtractedTableRows[]): string[] {
+function detectLdnRefColumnsFromSamples(
+  headers: string[],
+  items: Array<{ parsed: ParsedSheetData; headers: string[]; headerRowIndex: number }>
+): string[] {
   const refCols: string[] = [];
 
   for (let colIdx = 0; colIdx < headers.length; colIdx++) {
@@ -235,11 +210,13 @@ function detectLdnRefColumns(headers: string[], batches: ExtractedTableRows[]): 
     let totalTokens = 0;
     let matchedTokens = 0;
 
-    outer: for (const batch of batches) {
-      const bIdx = batch.headers.indexOf(colName);
+    outer: for (const item of items) {
+      const bIdx = item.headers.indexOf(colName);
       if (bIdx < 0) continue;
-      for (const row of batch.rows) {
-        const raw = (row.values[bIdx] ?? '').trim();
+      for (let r = item.headerRowIndex + 1; r < item.parsed.rawRows.length; r++) {
+        const row = item.parsed.rawRows[r];
+        if (!row) continue;
+        const raw = (row[bIdx] ?? '').trim();
         if (!raw) continue;
         sampledCells++;
         const parts = raw
@@ -248,13 +225,12 @@ function detectLdnRefColumns(headers: string[], batches: ExtractedTableRows[]): 
           .filter(Boolean);
         for (const p of parts) {
           totalTokens++;
-          // Exclude PLMN lists like "MCC=460,MNC=11" from being misclassified as MO LDNs
           if (/^MCC=\d+,MNC=\d+$/i.test(p)) continue;
           if (LDN_TOKEN_RE.test(p)) {
             matchedTokens++;
           }
         }
-        if (sampledCells >= 200) break outer;
+        if (sampledCells >= 120) break outer;
       }
     }
 
@@ -352,20 +328,26 @@ export interface MoDiscoveryBuildOutput {
   danglingRefCount: number;
   danglingCheckMeta: ResultDatasetMeta | null;
   neCount: number;
+  candidateTableMap: Map<string, { tableName: string; headers: string[]; headerRowIndex: number }>;
+}
+
+function sqlLit(s: string): string {
+  return `'${s.replace(/'/g, "''")}'`;
 }
 
 /**
- * Ingests all scanned sheets into DuckDB (:memory:), auto-builds:
- *  - `_mo_catalog` (all loaded MO / DICT / EXT tables)
- *  - `_mo_tree_nodes` (LDN-split node hierarchy across all MO tables)
- *  - `_mo_ref_edges` (auto-sniffed LDN reference edges + dangling target status)
- *  - `__chk_auto_dangling_refs` (built-in dangling LDN reference check)
- *  - `v_ui_ne_list` (when `buildFallbackNeList` is true, e.g. pure MO discovery mode)
+ * Streams all scanned sheets directly into DuckDB (:memory:) with constant JS heap memory,
+ * then builds `_mo_catalog`, `_mo_tree_nodes`, `_mo_ref_edges`, and `__chk_auto_dangling_refs`
+ * inside DuckDB C++ engine.
  */
 export async function buildMoTreeInDuckDB(
   conn: DuckDBConnection,
   parsedSheets: ParsedSheetData[],
-  options: { buildFallbackNeList: boolean; customMoSchema?: MoSchemaConfig }
+  options: {
+    buildFallbackNeList: boolean;
+    customMoSchema?: MoSchemaConfig;
+    xlsxSessions?: Map<string, FastXlsxSession>;
+  }
 ): Promise<MoDiscoveryBuildOutput> {
   const customNodeMap = new Map<string, MoSchemaNodeDecl>();
   if (options.customMoSchema?.nodes) {
@@ -424,31 +406,10 @@ export async function buildMoTreeInDuckDB(
 
   const catalog: MoCatalogEntry[] = [];
   const loadedTables: MoDiscoveryBuildOutput['loadedTables'] = [];
-
-  // In-memory indexes to resolve cross-table LDN references cleanly in O(1)
-  interface NodeLookupInfo {
-    tableName: string;
-    sheetName: string;
-    mocPath: string;
-    platform: PlatformKind;
-  }
-  const nodeLookupByPlat = new Map<string, NodeLookupInfo>(); // `${platform}||${neId}||${ldn}` -> info
-  const nodeLookupAny = new Map<string, NodeLookupInfo>(); // `${neId}||${ldn}` -> info (fallback for UNKNOWN platform)
-  const loadedClassesByPlatform = new Map<string, Set<string>>(); // platform -> Set<moClassLower>
-  const allLoadedClasses = new Set<string>();
-
-  interface PendingRefRecord {
-    neId: string;
-    platform: PlatformKind;
-    srcTable: string;
-    srcSheet: string;
-    srcLdn: string;
-    srcCol: string;
-    rawTarget: string;
-    sourceFile: string;
-    rowNum: number;
-  }
-  const pendingRefs: PendingRefRecord[] = [];
+  const candidateTableMap = new Map<
+    string,
+    { tableName: string; headers: string[]; headerRowIndex: number }
+  >();
 
   interface NeSummarySeed {
     neId: string;
@@ -460,219 +421,221 @@ export async function buildMoTreeInDuckDB(
   }
   const neMap = new Map<string, NeSummarySeed>();
 
-  const nodeAppender = await conn.createAppender('_mo_tree_nodes');
-  try {
-    for (const grp of groups) {
-      const batches = grp.items.map((item) =>
-        extractRowsFromSheet(item, item.candidate.headerRowIndex)
-      );
+  // Manage shared FastXlsxSessions so each .xlsx file is opened at most once
+  const ownSessions = !options.xlsxSessions;
+  const sessionMap = options.xlsxSessions ?? new Map<string, FastXlsxSession>();
+  const getSessionFor = async (fp: string): Promise<FastXlsxSession | undefined> => {
+    if (path.extname(fp).toLowerCase() !== '.xlsx') return undefined;
+    let sess = sessionMap.get(fp);
+    if (!sess) {
+      sess = await FastXlsxSession.open(fp);
+      sessionMap.set(fp, sess);
+    }
+    return sess;
+  };
 
-      const headerSet = new Set<string>();
-      for (const b of batches) {
-        for (const h of b.headers) {
-          if (h !== '_ne_id' && h !== '_source_file' && h !== '_row_num') {
-            headerSet.add(h);
+  try {
+    const nodeAppender = await conn.createAppender('_mo_tree_nodes');
+    try {
+      for (const grp of groups) {
+        const resolvedItems: Array<{
+          parsed: ParsedSheetData;
+          headers: string[];
+          headerRowIndex: number;
+        }> = [];
+        const headerSet = new Set<string>();
+
+        for (const item of grp.items) {
+          const hRow = item.candidate.headerRowIndex;
+          const sess = await getSessionFor(item.candidate.filePath);
+          const itemHeaders = await resolveSheetHeadersAsync(item, hRow, sess);
+          resolvedItems.push({ parsed: item, headers: itemHeaders, headerRowIndex: hRow });
+          for (const h of itemHeaders) {
+            if (h !== '_ne_id' && h !== '_source_file' && h !== '_row_num') {
+              headerSet.add(h);
+            }
           }
         }
-      }
-      const headers = Array.from(headerSet);
-      if (headers.length === 0) continue;
 
-      const autoRefColumns =
-        grp.tableRole === 'MO_NODE' ? detectLdnRefColumns(headers, batches) : [];
-      const customDecl = grp.mocPath ? customNodeMap.get(grp.mocPath.toLowerCase()) : undefined;
-      const refColSet = new Set<string>(autoRefColumns);
-      if (customDecl?.ref_cols) {
-        for (const rc of customDecl.ref_cols) {
-          if (headers.includes(rc)) refColSet.add(rc);
+        const headers = Array.from(headerSet);
+        if (headers.length === 0) continue;
+
+        const autoRefColumns =
+          grp.tableRole === 'MO_NODE' ? detectLdnRefColumnsFromSamples(headers, resolvedItems) : [];
+        const customDecl = grp.mocPath ? customNodeMap.get(grp.mocPath.toLowerCase()) : undefined;
+        const refColSet = new Set<string>(autoRefColumns);
+        if (customDecl?.ref_cols) {
+          for (const rc of customDecl.ref_cols) {
+            if (headers.includes(rc)) refColSet.add(rc);
+          }
         }
-      }
-      const refColumns = Array.from(refColSet);
+        const refColumns = Array.from(refColSet);
 
-      const colDefs = [
-        ...headers.map((h) => `${quoteIdent(h)} VARCHAR`),
-        `${quoteIdent('_ne_id')} VARCHAR`,
-        `${quoteIdent('_source_file')} VARCHAR`,
-        `${quoteIdent('_row_num')} INTEGER`,
-      ];
-      await conn.run(`CREATE OR REPLACE TABLE ${quoteIdent(grp.tableName)} (${colDefs.join(', ')})`);
+        const colDefs = [
+          ...headers.map((h) => `${quoteIdent(h)} VARCHAR`),
+          `${quoteIdent('_ne_id')} VARCHAR`,
+          `${quoteIdent('_source_file')} VARCHAR`,
+          `${quoteIdent('_row_num')} INTEGER`,
+        ];
+        await conn.run(
+          `CREATE OR REPLACE TABLE ${quoteIdent(grp.tableName)} (${colDefs.join(', ')})`
+        );
 
-      const subnetCol = headers.includes('子网')
-        ? '子网'
-        : headers.includes('subnet_id')
-          ? 'subnet_id'
-          : null;
-      const meidCol = headers.includes('网元ID')
-        ? '网元ID'
-        : headers.includes('meid')
-          ? 'meid'
-          : null;
-      const neNameCol = headers.includes('网元名称') ? '网元名称' : null;
-      const neTypeCol = headers.includes('网元类型') ? '网元类型' : null;
-      const ldnCol = headers.includes('LDN') ? 'LDN' : null;
-      const isManagedElement = grp.mocPath?.toLowerCase() === '/managedelement';
+        const subnetCol = headers.includes('子网')
+          ? '子网'
+          : headers.includes('subnet_id')
+            ? 'subnet_id'
+            : null;
+        const meidCol = headers.includes('网元ID')
+          ? '网元ID'
+          : headers.includes('meid')
+            ? 'meid'
+            : null;
+        const neNameCol = headers.includes('网元名称') ? '网元名称' : null;
+        const neTypeCol = headers.includes('网元类型') ? '网元类型' : null;
+        const ldnCol = headers.includes('LDN') ? 'LDN' : null;
+        const isManagedElement = grp.mocPath?.toLowerCase() === '/managedelement';
 
-      let rowCount = 0;
-      const appender = await conn.createAppender(grp.tableName);
-      try {
-        for (const batch of batches) {
-          const idxByCol = new Map<string, number>();
-          batch.headers.forEach((h, i) => idxByCol.set(h, i));
+        let rowCount = 0;
+        let firstSourceLabel = '';
+        const appender = await conn.createAppender(grp.tableName);
+        try {
+          for (const item of resolvedItems) {
+            const idxByCol = new Map<string, number>();
+            item.headers.forEach((h, i) => idxByCol.set(h, i));
+            const headerSrcIndices = headers.map((h) => idxByCol.get(h) ?? -1);
+            const subnetIdx = subnetCol ? (idxByCol.get(subnetCol) ?? -1) : -1;
+            const meidIdx = meidCol ? (idxByCol.get(meidCol) ?? -1) : -1;
+            const neNameIdx = neNameCol ? (idxByCol.get(neNameCol) ?? -1) : -1;
+            const neTypeIdx = neTypeCol ? (idxByCol.get(neTypeCol) ?? -1) : -1;
+            const ldnIdx = ldnCol ? (idxByCol.get(ldnCol) ?? -1) : -1;
 
-          const getVal = (rowVals: string[], col: string | null): string => {
-            if (!col) return '';
-            const idx = idxByCol.get(col);
-            return idx !== undefined ? (rowVals[idx] ?? '').trim() : '';
-          };
+            const sess = await getSessionFor(item.parsed.candidate.filePath);
+            const streamRes = await streamSheetRowsAsync(
+              item.parsed,
+              item.headerRowIndex,
+              (rowVals, sourceFile, rowNum) => {
+                const subnet = subnetIdx >= 0 ? normId(rowVals[subnetIdx] ?? '') : '';
+                const meid = meidIdx >= 0 ? normId(rowVals[meidIdx] ?? '') : '';
+                const neId = subnet && meid ? `${subnet}-${meid}` : meid;
 
-          for (const row of batch.rows) {
-            const subnet = normId(getVal(row.values, subnetCol));
-            const meid = normId(getVal(row.values, meidCol));
-            const neId = subnet && meid ? `${subnet}-${meid}` : meid;
-
-            for (const h of headers) {
-              const idx = idxByCol.get(h);
-              appender.appendVarchar(idx !== undefined ? (row.values[idx] ?? '') : '');
-            }
-            appender.appendVarchar(neId);
-            appender.appendVarchar(row.sourceFile);
-            appender.appendInteger(row.rowNum);
-            appender.endRow();
-            rowCount++;
-
-            // Track NE metadata for fallback v_ui_ne_list
-            if (neId) {
-              const neName = getVal(row.values, neNameCol);
-              const neType = getVal(row.values, neTypeCol);
-              const existingNe = neMap.get(neId);
-              if (!existingNe) {
-                neMap.set(neId, {
-                  neId,
-                  subnetId: subnet,
-                  meid,
-                  neName: neName || meid,
-                  neType: neType || (grp.platform !== 'UNKNOWN' ? grp.platform : '—'),
-                  platform: grp.platform,
-                });
-              } else {
-                if (isManagedElement) {
-                  if (neName) existingNe.neName = neName;
-                  if (neType) existingNe.neType = neType;
-                  if (grp.platform !== 'UNKNOWN') existingNe.platform = grp.platform;
-                } else if (existingNe.neName === existingNe.meid && neName) {
-                  existingNe.neName = neName;
+                for (let ci = 0; ci < headerSrcIndices.length; ci++) {
+                  const sIdx = headerSrcIndices[ci];
+                  appender.appendVarchar(sIdx >= 0 ? (rowVals[sIdx] ?? '') : '');
                 }
-              }
-            }
+                appender.appendVarchar(neId);
+                appender.appendVarchar(sourceFile);
+                appender.appendInteger(rowNum);
+                appender.endRow();
+                rowCount++;
 
-            // Record MO tree node + collect outgoing LDN references
-            if (grp.tableRole === 'MO_NODE' && neId) {
-              const rawLdn = ldnCol
-                ? getVal(row.values, ldnCol)
-                : isManagedElement
-                  ? `ManagedElement=${meid}`
-                  : '';
-              if (rawLdn) {
-                const parsed = parseLdn(rawLdn);
-                nodeAppender.appendVarchar(neId);
-                nodeAppender.appendVarchar(rawLdn);
-                nodeAppender.appendVarchar(parsed.parentLdn);
-                nodeAppender.appendVarchar(parsed.moClass);
-                nodeAppender.appendVarchar(parsed.moId);
-                nodeAppender.appendVarchar(grp.mocPath ?? '');
-                nodeAppender.appendVarchar(grp.platform);
-                nodeAppender.appendVarchar(grp.tableName);
-                nodeAppender.appendVarchar(grp.sheetName);
-                nodeAppender.appendVarchar(row.sourceFile);
-                nodeAppender.appendInteger(row.rowNum);
-                nodeAppender.endRow();
-
-                const nodeInfo: NodeLookupInfo = {
-                  tableName: grp.tableName,
-                  sheetName: grp.sheetName,
-                  mocPath: grp.mocPath ?? '',
-                  platform: grp.platform,
-                };
-                nodeLookupByPlat.set(`${grp.platform}||${neId}||${rawLdn}`, nodeInfo);
-                if (!nodeLookupAny.has(`${neId}||${rawLdn}`)) {
-                  nodeLookupAny.set(`${neId}||${rawLdn}`, nodeInfo);
-                }
-
-                const clsLower = parsed.moClass.toLowerCase();
-                allLoadedClasses.add(clsLower);
-                let pSet = loadedClassesByPlatform.get(grp.platform);
-                if (!pSet) {
-                  pSet = new Set<string>();
-                  loadedClassesByPlatform.set(grp.platform, pSet);
-                }
-                pSet.add(clsLower);
-
-                for (const refCol of refColumns) {
-                  const refRaw = getVal(row.values, refCol);
-                  if (!refRaw) continue;
-                  const tokens = refRaw
-                    .split(';')
-                    .map((t) => t.trim())
-                    .filter(Boolean);
-                  for (const tok of tokens) {
-                    if (!LDN_TOKEN_RE.test(tok) || /^MCC=\d+,MNC=\d+$/i.test(tok)) continue;
-                    pendingRefs.push({
+                if (neId) {
+                  const neName = neNameIdx >= 0 ? (rowVals[neNameIdx] ?? '').trim() : '';
+                  const neType = neTypeIdx >= 0 ? (rowVals[neTypeIdx] ?? '').trim() : '';
+                  const existingNe = neMap.get(neId);
+                  if (!existingNe) {
+                    neMap.set(neId, {
                       neId,
+                      subnetId: subnet,
+                      meid,
+                      neName: neName || meid,
+                      neType: neType || (grp.platform !== 'UNKNOWN' ? grp.platform : '—'),
                       platform: grp.platform,
-                      srcTable: grp.tableName,
-                      srcSheet: grp.sheetName,
-                      srcLdn: rawLdn,
-                      srcCol: refCol,
-                      rawTarget: tok,
-                      sourceFile: row.sourceFile,
-                      rowNum: row.rowNum,
                     });
+                  } else {
+                    if (isManagedElement) {
+                      if (neName) existingNe.neName = neName;
+                      if (neType) existingNe.neType = neType;
+                      if (grp.platform !== 'UNKNOWN') existingNe.platform = grp.platform;
+                    } else if (existingNe.neName === existingNe.meid && neName) {
+                      existingNe.neName = neName;
+                    }
                   }
                 }
-              }
+
+                if (grp.tableRole === 'MO_NODE' && neId) {
+                  const rawLdn =
+                    ldnIdx >= 0
+                      ? (rowVals[ldnIdx] ?? '').trim()
+                      : isManagedElement
+                        ? `ManagedElement=${meid}`
+                        : '';
+                  if (rawLdn) {
+                    const parsed = parseLdn(rawLdn);
+                    nodeAppender.appendVarchar(neId);
+                    nodeAppender.appendVarchar(rawLdn);
+                    nodeAppender.appendVarchar(parsed.parentLdn);
+                    nodeAppender.appendVarchar(parsed.moClass);
+                    nodeAppender.appendVarchar(parsed.moId);
+                    nodeAppender.appendVarchar(grp.mocPath ?? '');
+                    nodeAppender.appendVarchar(grp.platform);
+                    nodeAppender.appendVarchar(grp.tableName);
+                    nodeAppender.appendVarchar(grp.sheetName);
+                    nodeAppender.appendVarchar(sourceFile);
+                    nodeAppender.appendInteger(rowNum);
+                    nodeAppender.endRow();
+                  }
+                }
+              },
+              sess
+            );
+            if (!firstSourceLabel) firstSourceLabel = streamRes.sourceLabel;
+
+            // Record for zero-copy reuse by loadSourceDirectives when single-sheet table
+            if (resolvedItems.length === 1) {
+              candidateTableMap.set(item.parsed.candidate.id, {
+                tableName: grp.tableName,
+                headers,
+                headerRowIndex: item.headerRowIndex,
+              });
             }
           }
+          appender.flushSync();
+        } finally {
+          appender.closeSync();
         }
-        appender.flushSync();
-      } finally {
-        appender.closeSync();
+
+        const sourceLabel =
+          resolvedItems.length === 1
+            ? firstSourceLabel || resolvedItems[0].parsed.candidate.displayName
+            : `${firstSourceLabel || resolvedItems[0].parsed.candidate.displayName} 等 ${resolvedItems.length} 个同类表`;
+
+        const isAutoDiscovered =
+          grp.tableRole === 'MO_NODE' &&
+          Boolean(grp.mocPath) &&
+          !KNOWN_MOC_PATHS.has(grp.mocPath!.toLowerCase()) &&
+          !customNodeMap.has(grp.mocPath!.toLowerCase());
+
+        catalog.push({
+          tableName: grp.tableName,
+          sheetName: grp.sheetName,
+          mocPath: grp.mocPath,
+          moClass: grp.moClass,
+          platform: grp.platform,
+          tableRole: grp.tableRole,
+          rowCount,
+          columns: headers,
+          refColumns,
+          sourceLabel,
+          isAutoDiscovered,
+        });
+
+        loadedTables.push({
+          table: grp.tableName,
+          sourceLabel,
+          rowCount,
+          isFallbackEmpty: false,
+        });
       }
-
-      const sourceLabel =
-        batches.length === 1
-          ? batches[0].sourceLabel
-          : `${batches[0].sourceLabel} 等 ${batches.length} 个同类表`;
-
-      const isAutoDiscovered =
-        grp.tableRole === 'MO_NODE' &&
-        Boolean(grp.mocPath) &&
-        !KNOWN_MOC_PATHS.has(grp.mocPath!.toLowerCase()) &&
-        !customNodeMap.has(grp.mocPath!.toLowerCase());
-
-      catalog.push({
-        tableName: grp.tableName,
-        sheetName: grp.sheetName,
-        mocPath: grp.mocPath,
-        moClass: grp.moClass,
-        platform: grp.platform,
-        tableRole: grp.tableRole,
-        rowCount,
-        columns: headers,
-        refColumns,
-        sourceLabel,
-        isAutoDiscovered,
-      });
-
-      loadedTables.push({
-        table: grp.tableName,
-        sourceLabel,
-        rowCount,
-        isFallbackEmpty: false,
-      });
+      nodeAppender.flushSync();
+    } finally {
+      nodeAppender.closeSync();
     }
-    nodeAppender.flushSync();
   } finally {
-    nodeAppender.closeSync();
+    if (ownSessions) {
+      for (const s of sessionMap.values()) s.close();
+      sessionMap.clear();
+    }
   }
 
   // Write `_mo_catalog`
@@ -697,59 +660,121 @@ export async function buildMoTreeInDuckDB(
     catAppender.closeSync();
   }
 
-  // Resolve and write `_mo_ref_edges` (strictly platform-scoped for ITBBU / SDR!)
-  let danglingRefCount = 0;
-  const edgeAppender = await conn.createAppender('_mo_ref_edges');
-  try {
-    for (const ref of pendingRefs) {
-      const isStrictPlatform = ref.platform === 'ITBBU' || ref.platform === 'SDR';
-      const lookup = (ldn: string): NodeLookupInfo | undefined =>
-        isStrictPlatform
-          ? nodeLookupByPlat.get(`${ref.platform}||${ref.neId}||${ldn}`)
-          : nodeLookupByPlat.get(`${ref.platform}||${ref.neId}||${ldn}`) ??
-            nodeLookupAny.get(`${ref.neId}||${ldn}`);
+  // Index `_mo_tree_nodes` and resolve `_mo_ref_edges` purely inside DuckDB C++ engine (constant V8 RAM!)
+  await conn.run(`
+    CREATE INDEX idx_mo_tree_ne_ldn ON _mo_tree_nodes (ne_id, ldn);
+    CREATE OR REPLACE TABLE _mo_nodes_dedup AS
+    SELECT platform, ne_id, ldn, table_name, sheet_name
+    FROM _mo_tree_nodes
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY platform, ne_id, ldn ORDER BY row_num ASC) = 1;
+    CREATE OR REPLACE TABLE _mo_nodes_any AS
+    SELECT ne_id, ldn, table_name, sheet_name
+    FROM _mo_tree_nodes
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id, ldn ORDER BY row_num ASC) = 1;
+    CREATE OR REPLACE TABLE _mo_loaded_classes AS
+    SELECT DISTINCT platform, LOWER(mo_class) AS mo_class_lower FROM _mo_tree_nodes;
+    CREATE OR REPLACE TABLE _mo_loaded_classes_any AS
+    SELECT DISTINCT LOWER(mo_class) AS mo_class_lower FROM _mo_tree_nodes;
+  `);
 
-      const exactHit = lookup(ref.rawTarget);
-      const strippedLdn = exactHit ? ref.rawTarget : stripSubPortSegments(ref.rawTarget);
-      const hit = exactHit ?? lookup(strippedLdn);
-      const targetParsed = parseLdn(strippedLdn);
-      const targetClassLower = targetParsed.moClass.toLowerCase();
-
-      const platClasses = loadedClassesByPlatform.get(ref.platform);
-      const targetClassLoaded = Boolean(
-        hit || (isStrictPlatform ? platClasses?.has(targetClassLower) : allLoadedClasses.has(targetClassLower))
-      );
-      const targetExists = Boolean(hit);
-      if (targetClassLoaded && !targetExists) {
-        danglingRefCount++;
-      }
-
-      edgeAppender.appendVarchar(ref.neId);
-      edgeAppender.appendVarchar(ref.srcTable);
-      edgeAppender.appendVarchar(ref.srcSheet);
-      edgeAppender.appendVarchar(ref.srcLdn);
-      edgeAppender.appendVarchar(ref.srcCol);
-      edgeAppender.appendVarchar(ref.rawTarget);
-      edgeAppender.appendVarchar(strippedLdn);
-      edgeAppender.appendVarchar(targetParsed.moClass);
-      edgeAppender.appendVarchar(hit?.tableName ?? '');
-      edgeAppender.appendVarchar(hit?.sheetName ?? '');
-      edgeAppender.appendBoolean(targetExists);
-      edgeAppender.appendBoolean(targetClassLoaded);
-      edgeAppender.appendVarchar(ref.sourceFile);
-      edgeAppender.appendInteger(ref.rowNum);
-      edgeAppender.endRow();
+  for (const entry of catalog) {
+    if (entry.tableRole !== 'MO_NODE' || entry.refColumns.length === 0 || entry.rowCount === 0) {
+      continue;
     }
-    edgeAppender.flushSync();
-  } finally {
-    edgeAppender.closeSync();
+    const isManagedElement = entry.mocPath?.toLowerCase() === '/managedelement';
+    const hasLdn = entry.columns.includes('LDN');
+    const srcLdnExpr = hasLdn
+      ? `TRIM(COALESCE(t."LDN", ''))`
+      : isManagedElement
+        ? `'ManagedElement=' || regexp_replace(TRIM(COALESCE(t."网元ID", '')), '\\.0+$', '')`
+        : `''`;
+    const isStrictPlat = entry.platform === 'ITBBU' || entry.platform === 'SDR';
+
+    for (const refCol of entry.refColumns) {
+      await conn.run(`
+        INSERT INTO _mo_ref_edges
+        WITH raw_tokens AS (
+          SELECT
+            t._ne_id AS ne_id,
+            ${srcLdnExpr} AS src_ldn,
+            TRIM(UNNEST(string_split(COALESCE(t.${quoteIdent(refCol)}, ''), ';'))) AS raw_target,
+            t._source_file AS source_file,
+            t._row_num AS row_num
+          FROM ${quoteIdent(entry.tableName)} AS t
+          WHERE t._ne_id <> '' AND TRIM(COALESCE(t.${quoteIdent(refCol)}, '')) <> ''
+        ),
+        valid_tokens AS (
+          SELECT
+            ne_id,
+            src_ldn,
+            raw_target,
+            regexp_replace(
+              raw_target,
+              '(,(RiPort|RfPort|FiberDeviceSet|FiberDevice|GeDeviceSet|GeDevice|BpDeviceSet|BpDevice)=[^,]+)+$',
+              '',
+              'i'
+            ) AS stripped_ldn,
+            source_file,
+            row_num
+          FROM raw_tokens
+          WHERE src_ldn <> ''
+            AND regexp_matches(raw_target, '^[A-Za-z][A-Za-z0-9_]*=[^,;\\s=][^,;]*(,[A-Za-z][A-Za-z0-9_]*=[^,;\\s=][^,;]*)*$')
+            AND NOT regexp_matches(raw_target, '^MCC=\\d+,MNC=\\d+$', 'i')
+        ),
+        resolved AS (
+          SELECT
+            v.ne_id,
+            v.src_ldn,
+            v.raw_target,
+            CASE WHEN n_exact.ldn IS NOT NULL THEN v.raw_target ELSE v.stripped_ldn END AS target_ldn,
+            COALESCE(n_exact.table_name, n_strip.table_name, '') AS target_table,
+            COALESCE(n_exact.sheet_name, n_strip.sheet_name, '') AS target_sheet,
+            (n_exact.ldn IS NOT NULL OR n_strip.ldn IS NOT NULL) AS target_exists,
+            v.source_file,
+            v.row_num
+          FROM valid_tokens v
+          LEFT JOIN ${isStrictPlat ? '_mo_nodes_dedup' : '_mo_nodes_any'} n_exact
+            ON ${isStrictPlat ? `n_exact.platform = ${sqlLit(entry.platform)} AND ` : ''}n_exact.ne_id = v.ne_id AND n_exact.ldn = v.raw_target
+          LEFT JOIN ${isStrictPlat ? '_mo_nodes_dedup' : '_mo_nodes_any'} n_strip
+            ON ${isStrictPlat ? `n_strip.platform = ${sqlLit(entry.platform)} AND ` : ''}n_strip.ne_id = v.ne_id AND n_strip.ldn = v.stripped_ldn
+        ),
+        with_cls AS (
+          SELECT
+            r.*,
+            COALESCE(NULLIF(regexp_extract(r.target_ldn, '(?:^|,)([^,=]+)=[^,]+$', 1), ''), r.target_ldn) AS target_mo_class
+          FROM resolved r
+        )
+        SELECT
+          w.ne_id,
+          ${sqlLit(entry.tableName)} AS src_table,
+          ${sqlLit(entry.sheetName)} AS src_sheet,
+          w.src_ldn,
+          ${sqlLit(refCol)} AS src_col,
+          w.raw_target,
+          w.target_ldn,
+          w.target_mo_class,
+          w.target_table,
+          w.target_sheet,
+          w.target_exists,
+          (w.target_exists OR lc.mo_class_lower IS NOT NULL) AS target_class_loaded,
+          w.source_file,
+          w.row_num
+        FROM with_cls w
+        LEFT JOIN ${isStrictPlat ? '_mo_loaded_classes' : '_mo_loaded_classes_any'} lc
+          ON ${isStrictPlat ? `lc.platform = ${sqlLit(entry.platform)} AND ` : ''}lc.mo_class_lower = LOWER(w.target_mo_class)
+      `);
+    }
   }
 
   await conn.run(`
-    CREATE INDEX idx_mo_tree_ne_ldn ON _mo_tree_nodes (ne_id, ldn);
     CREATE INDEX idx_mo_ref_src ON _mo_ref_edges (ne_id, src_ldn);
     CREATE INDEX idx_mo_ref_tgt ON _mo_ref_edges (ne_id, target_ldn);
   `);
+
+  const danglingCntReader = await conn.runAndReadAll(
+    `SELECT COUNT(*) AS cnt FROM _mo_ref_edges WHERE target_class_loaded AND NOT target_exists`
+  );
+  const danglingRefCount = Number(danglingCntReader.getRowObjectsJson()[0]?.cnt ?? 0);
 
   // Built-in automatic dangling LDN reference check (only flags targets whose MO class IS loaded)
   await conn.run(`
@@ -841,6 +866,7 @@ export async function buildMoTreeInDuckDB(
     danglingRefCount,
     danglingCheckMeta,
     neCount: neMap.size,
+    candidateTableMap,
   };
 }
 
