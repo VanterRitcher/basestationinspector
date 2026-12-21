@@ -39,6 +39,20 @@ function resolveExamplesDir(): string {
   throw new Error(`未找到内置演示目录 examples/ (已搜索: ${candidates.join(', ')})`);
 }
 
+function resolveDefaultRulePackDir(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath, 'rules', 'itbbu_sdr_inspection'),
+    path.join(process.resourcesPath, 'rules'),
+    path.join(app.getAppPath(), 'rules', 'itbbu_sdr_inspection'),
+    path.join(process.cwd(), 'rules', 'itbbu_sdr_inspection'),
+    path.join(__dirname, '..', '..', 'rules', 'itbbu_sdr_inspection'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir)) return dir;
+  }
+  return undefined;
+}
+
 export function registerIpcHandlers(
   workerManager: WorkerManager,
   getMainWindow: () => BrowserWindow | null
@@ -88,8 +102,10 @@ export function registerIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.PICK_RULE_PACK, async (): Promise<string | null> => {
     const win = getMainWindow();
+    const defaultPath = resolveDefaultRulePackDir();
     const options: Electron.OpenDialogOptions = {
       title: '选择 YAML + SQL 规则包目录（含 manifest.yaml）',
+      defaultPath,
       properties: ['openDirectory'],
     };
     const res = win

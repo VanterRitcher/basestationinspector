@@ -429,6 +429,9 @@ export function scanFileToCandidates(
   filePath: string,
   explicitPlatform?: PlatformKind
 ): ParsedSheetData[] {
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    throw new Error(`数据文件列表中包含了文件夹而非数据文件，请移除：${filePath}`);
+  }
   const fileName = path.basename(filePath);
   const ext = path.extname(filePath).toLowerCase();
 

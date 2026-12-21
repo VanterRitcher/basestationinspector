@@ -313,6 +313,11 @@ export function parseSqlTemplateContent(
 }
 
 export function parseSqlTemplateFile(templatePath: string): ParsedSqlTemplate {
+  if (fs.existsSync(templatePath) && fs.statSync(templatePath).isDirectory()) {
+    throw new Error(
+      `所选路径是文件夹而非 .sql 文件，且缺少规则包 manifest.yaml：${templatePath}`
+    );
+  }
   const buf = fs.readFileSync(templatePath);
   const content = new TextDecoder('utf-8').decode(buf);
   return parseSqlTemplateContent(content, templatePath);

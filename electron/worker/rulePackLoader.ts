@@ -90,8 +90,18 @@ function readYamlObject(filePath: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+function findDirectManifest(dirPath: string): string | null {
+  const yamlPath = path.join(dirPath, 'manifest.yaml');
+  if (fs.existsSync(yamlPath) && fs.statSync(yamlPath).isFile()) return yamlPath;
+  const ymlPath = path.join(dirPath, 'manifest.yml');
+  if (fs.existsSync(ymlPath) && fs.statSync(ymlPath).isFile()) return ymlPath;
+  return null;
+}
+
 /**
  * Resolves a rule pack directory or manifest.yaml/yml file path.
+ * If the user picks a parent directory (e.g. `resources/rules`) containing exactly one
+ * rule pack subdirectory, automatically resolves to that rule pack.
  * Returns null if the given path is not a rule pack (e.g. a .sql file).
  */
 export function resolveRulePackManifest(targetPath: string): {
@@ -102,13 +112,35 @@ export function resolveRulePackManifest(targetPath: string): {
   const stat = fs.statSync(targetPath);
 
   if (stat.isDirectory()) {
-    const yamlPath = path.join(targetPath, 'manifest.yaml');
-    if (fs.existsSync(yamlPath)) {
-      return { packDir: targetPath, manifestPath: yamlPath };
+    const direct = findDirectManifest(targetPath);
+    if (direct) {
+      return { packDir: targetPath, manifestPath: direct };
     }
-    const ymlPath = path.join(targetPath, 'manifest.yml');
-    if (fs.existsSync(ymlPath)) {
-      return { packDir: targetPath, manifestPath: ymlPath };
+
+    // Check immediate child directories (and `rules/<pack>` if user picked `resources/` or app root)
+    const searchDirs = [targetPath];
+    const nestedRules = path.join(targetPath, 'rules');
+    if (fs.existsSync(nestedRules) && fs.statSync(nestedRules).isDirectory()) {
+      searchDirs.push(nestedRules);
+    }
+    const childPacks: Array<{ name: string; packDir: string; manifestPath: string }> = [];
+    for (const base of searchDirs) {
+      for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const subDir = path.join(base, entry.name);
+        const subManifest = findDirectManifest(subDir);
+        if (subManifest) {
+          childPacks.push({ name: entry.name, packDir: subDir, manifestPath: subManifest });
+        }
+      }
+    }
+    if (childPacks.length === 1) {
+      return { packDir: childPacks[0].packDir, manifestPath: childPacks[0].manifestPath };
+    }
+    if (childPacks.length > 1) {
+      throw new Error(
+        `所选目录下包含多个规则包，请进入并选择具体规则包目录：${childPacks.map((c) => c.name).join('、')}`
+      );
     }
     return null;
   }
@@ -124,7 +156,11 @@ export function resolveRulePackManifest(targetPath: string): {
 }
 
 export function isRulePackPath(targetPath: string): boolean {
-  return resolveRulePackManifest(targetPath) !== null;
+  if (!targetPath || !fs.existsSync(targetPath)) return false;
+  // Any directory must be handled by the rule pack loader (never as a .sql file)
+  if (fs.statSync(targetPath).isDirectory()) return true;
+  const lower = targetPath.toLowerCase();
+  return lower.endsWith('.yaml') || lower.endsWith('.yml');
 }
 
 function parseSourcesFromManifest(rawSources: unknown): SourceDirective[] {
