@@ -247,7 +247,7 @@ WITH pool_cap_by_rat AS (
   INNER JOIN cdm_hw u
     ON u.ne_id = bm.ne_id AND u.hw_id = bm.board_id AND u.is_board
   INNER JOIN stg_capacity_rat cr
-    ON cr.platform = u.platform AND cr.func_mode = u.func_mode
+    ON cr.platform = u.platform AND cr.model_name = u.cap_match_model AND cr.func_mode = u.func_mode
   GROUP BY bm.ne_id, bm.bp_key, cr.tech_group
 ),
 pool_cfg_by_rat AS (
@@ -406,7 +406,7 @@ WITH board_cap_by_rat AS (
     cr.max_total_bw_m
   FROM cdm_hw u
   INNER JOIN stg_capacity_rat cr
-    ON cr.platform = u.platform AND cr.func_mode = u.func_mode
+    ON cr.platform = u.platform AND cr.model_name = u.cap_match_model AND cr.func_mode = u.func_mode
   WHERE u.is_board
 ),
 board_carriers_dedup AS (
@@ -557,6 +557,7 @@ SELECT
   u.cap_summary_label,
   u.cap_m,
   u.has_cap_entry,
+  u.cap_match_model,
   pu.total_optical_ports,
   COALESCE(pu.used_optical_ports, 0) AS used_optical_ports,
   pu.free_optical_ports,
@@ -736,6 +737,7 @@ board_with_group AS (
     b.board_model,
     b.func_mode,
     b.has_cap_entry,
+    b.cap_match_model,
     (pc.comp_id IS NOT NULL) AS is_pool_group,
     COALESCE(pc.comp_id, 'SINGLE:' || b.board_model || '|' || b.func_mode) AS group_key
   FROM stg_board_cap b
@@ -774,7 +776,8 @@ board_groups AS (
     BOOL_OR(g.is_pool_group) AS is_pool_group,
     BOOL_OR(g.has_cap_entry) AS any_has_cap_entry,
     COUNT(*) AS board_cnt,
-    COUNT(DISTINCT g.func_mode) AS distinct_mode_cnt,
+    COUNT(DISTINCT COALESCE(g.cap_match_model, '') || '|' || g.func_mode) AS distinct_cap_key_cnt,
+    MIN(g.cap_match_model) AS single_cap_match_model,
     MIN(g.func_mode) AS single_func_mode,
     list(g.board_id ORDER BY g.board_id) AS group_board_ids,
     CASE
@@ -791,6 +794,7 @@ board_groups AS (
 mode_cap_text AS (
   SELECT
     platform,
+    model_name,
     func_mode,
     string_agg(
       CASE
@@ -800,12 +804,13 @@ mode_cap_text AS (
       '; ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
     ) AS cap_text
   FROM stg_capacity_rat
-  GROUP BY platform, func_mode
+  GROUP BY platform, model_name, func_mode
 ),
 group_member_cap_parts AS (
   SELECT g.ne_id, g.group_key, g.board_model, g.func_mode, COUNT(*) AS cnt, COALESCE(mc.cap_text, '未配置能力') AS cap_text
   FROM board_with_group g
-  LEFT JOIN mode_cap_text mc ON mc.platform = g.platform AND mc.func_mode = g.func_mode AND g.func_mode <> ''
+  LEFT JOIN mode_cap_text mc
+    ON mc.platform = g.platform AND mc.model_name = g.cap_match_model AND mc.func_mode = g.func_mode AND g.func_mode <> ''
   GROUP BY g.ne_id, g.group_key, g.board_model, g.func_mode, mc.cap_text
 ),
 group_member_cap_agg AS (
@@ -818,9 +823,10 @@ group_member_cap_agg AS (
 group_single_cap_text AS (
   SELECT
     bg.ne_id, bg.group_key,
-    CASE WHEN NOT bg.is_pool_group OR bg.distinct_mode_cnt = 1 THEN mc.cap_text ELSE mca.multi_cap_text END AS single_cap_text
+    CASE WHEN NOT bg.is_pool_group OR bg.distinct_cap_key_cnt = 1 THEN mc.cap_text ELSE mca.multi_cap_text END AS single_cap_text
   FROM board_groups bg
-  LEFT JOIN mode_cap_text mc ON mc.platform = bg.platform AND mc.func_mode = bg.single_func_mode AND bg.single_func_mode <> ''
+  LEFT JOIN mode_cap_text mc
+    ON mc.platform = bg.platform AND mc.model_name = bg.single_cap_match_model AND mc.func_mode = bg.single_func_mode AND bg.single_func_mode <> ''
   LEFT JOIN group_member_cap_agg mca ON mca.ne_id = bg.ne_id AND mca.group_key = bg.group_key
 ),
 group_cap_rat AS (
@@ -831,7 +837,8 @@ group_cap_rat AS (
     MAX(cr.max_per_bw_m) AS max_per_bw_m,
     ROUND(SUM(cr.max_total_bw_m), 4) AS total_bw_m
   FROM board_with_group g
-  INNER JOIN stg_capacity_rat cr ON cr.platform = g.platform AND cr.func_mode = g.func_mode AND g.func_mode <> ''
+  INNER JOIN stg_capacity_rat cr
+    ON cr.platform = g.platform AND cr.model_name = g.cap_match_model AND cr.func_mode = g.func_mode AND g.func_mode <> ''
   GROUP BY g.ne_id, g.group_key, cr.tech_group
 ),
 group_total_cap_text AS (

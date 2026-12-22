@@ -22,12 +22,12 @@ sources:
   - table: raw_itbbu_capacity
     sheet: itbbu_capacity
     optional: true
-    fallback_cols: [设备功能模式, 支持能力]
+    fallback_cols: [设备名称, 设备功能模式, 支持能力]
 
   - table: raw_sdr_capacity
     sheet: sdr_capacity
     optional: true
-    fallback_cols: [单板功能模式, 支持能力]
+    fallback_cols: [单板产品信息_产品名称, 单板功能模式, 支持能力]
 
   # ==========================================================================
   # ITBBU 原生 MO 数据表（全部按 (platform=ITBBU, MOC路径) 精确路由）
@@ -222,7 +222,7 @@ sources:
     platform: SDR
     sheet: SdrDeviceGroup
     optional: true
-    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 单板产品信息_产品名称, 单板功能模式]
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 单板产品信息_产品名称, 物理板类型, 单板功能模式]
 
   - table: raw_sdr_fiber_cable
     moc: /ManagedElement/Equipment/FiberCable

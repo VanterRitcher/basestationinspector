@@ -37,7 +37,7 @@ rules:
     table: stg_board_cap
     fail_where: 'NOT has_cap_entry'
     select_cols: [platform, board_id, board_model, func_mode]
-    message: 该基带板的功能模式未在 itbbu_capacity / sdr_capacity 字典中配置支持能力
+    message: 该基带板的型号与功能模式未在 itbbu_capacity / sdr_capacity 字典中配置支持能力
 
   - id: chk_missing_equip_type
     title: 硬件型号未在设备类型字典中注册

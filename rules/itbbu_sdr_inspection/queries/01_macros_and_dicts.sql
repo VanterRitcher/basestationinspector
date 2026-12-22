@@ -54,6 +54,16 @@ CREATE OR REPLACE MACRO parent_ldn(ldn_str) AS
     ELSE ''
   END;
 
+-- SDR 型号归一化规则：单板产品信息_产品名称 为 BPL1 时，按 物理板类型 区分 BPL1(1) 与 BPL1A(32)
+CREATE OR REPLACE MACRO norm_sdr_model(raw_model, phy_board_type) AS
+  CASE
+    WHEN UPPER(TRIM(COALESCE(raw_model, ''))) = 'BPL1' AND norm_id(phy_board_type) = '32'
+      THEN 'BPL1A'
+    WHEN UPPER(TRIM(COALESCE(raw_model, ''))) = 'BPL1' AND norm_id(phy_board_type) = '1'
+      THEN 'BPL1'
+    ELSE TRIM(COALESCE(raw_model, ''))
+  END;
+
 -- 1.1 统一设备类型与光口数字典 (区分 platform: ITBBU / SDR)
 CREATE OR REPLACE TABLE stg_equip_type_dict AS
 SELECT
@@ -82,10 +92,11 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("单板产品信息_产品名称") 
 
 CREATE INDEX idx_equip_type_dict ON stg_equip_type_dict (platform, model_name);
 
--- 1.2 统一功能模式支持能力字典 (区分 platform: ITBBU / SDR)
+-- 1.2 统一型号 + 功能模式支持能力字典 (区分 platform: ITBBU / SDR；model_name 为空时作为兼容旧2列表的通配兜底)
 CREATE OR REPLACE TABLE stg_capacity_raw AS
 SELECT
   'ITBBU' AS platform,
+  TRIM(COALESCE("设备名称", '')) AS model_name,
   TRIM("设备功能模式") AS func_mode,
   TRIM("支持能力") AS cap_spec_raw,
   _source_file,
@@ -93,10 +104,11 @@ SELECT
 FROM raw_itbbu_capacity
 WHERE NULLIF(TRIM("设备功能模式"), '') IS NOT NULL
   AND NULLIF(TRIM("支持能力"), '') IS NOT NULL
-QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("设备功能模式") ORDER BY _row_num ASC) = 1
+QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(COALESCE("设备名称", '')), TRIM("设备功能模式") ORDER BY _row_num ASC) = 1
 UNION ALL
 SELECT
   'SDR' AS platform,
+  TRIM(COALESCE("单板产品信息_产品名称", '')) AS model_name,
   TRIM("单板功能模式") AS func_mode,
   TRIM("支持能力") AS cap_spec_raw,
   _source_file,
@@ -104,12 +116,15 @@ SELECT
 FROM raw_sdr_capacity
 WHERE NULLIF(TRIM("单板功能模式"), '') IS NOT NULL
   AND NULLIF(TRIM("支持能力"), '') IS NOT NULL
-QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM("单板功能模式") ORDER BY _row_num ASC) = 1;
+QUALIFY ROW_NUMBER() OVER (PARTITION BY TRIM(COALESCE("单板产品信息_产品名称", '')), TRIM("单板功能模式") ORDER BY _row_num ASC) = 1;
+
+CREATE INDEX idx_stg_cap_raw_v2 ON stg_capacity_raw (platform, model_name, func_mode);
 
 CREATE OR REPLACE TABLE stg_capacity_rat AS
 WITH split_tok AS (
   SELECT
     c.platform,
+    c.model_name,
     c.func_mode,
     c.cap_spec_raw,
     TRIM(tok) AS tok_str
@@ -120,6 +135,7 @@ WITH split_tok AS (
 parsed AS (
   SELECT
     platform,
+    model_name,
     func_mode,
     cap_spec_raw,
     tok_str,
@@ -141,6 +157,7 @@ parsed AS (
 )
 SELECT
   platform,
+  model_name,
   func_mode,
   tech_group,
   SUM(max_carriers) AS max_carriers,
@@ -152,13 +169,14 @@ SELECT
     END
   ), 4) AS max_total_bw_m
 FROM parsed
-GROUP BY platform, func_mode, tech_group;
+GROUP BY platform, model_name, func_mode, tech_group;
 
-CREATE INDEX idx_stg_cap_rat_v2 ON stg_capacity_rat (platform, func_mode, tech_group);
+CREATE INDEX idx_stg_cap_rat_v2 ON stg_capacity_rat (platform, model_name, func_mode, tech_group);
 
 CREATE OR REPLACE TABLE stg_capacity_totals AS
 SELECT
   platform,
+  model_name,
   func_mode,
   ROUND(SUM(max_total_bw_m), 4) AS total_cap_m,
   string_agg(
@@ -169,4 +187,6 @@ SELECT
     ' / ' ORDER BY CASE tech_group WHEN 'NR' THEN 1 WHEN 'FDL' THEN 2 WHEN 'NB' THEN 3 ELSE 9 END, tech_group
   ) AS cap_summary_label
 FROM stg_capacity_rat
-GROUP BY platform, func_mode;
+GROUP BY platform, model_name, func_mode;
+
+CREATE INDEX idx_stg_cap_totals_v2 ON stg_capacity_totals (platform, model_name, func_mode);

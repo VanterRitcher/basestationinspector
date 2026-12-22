@@ -132,20 +132,29 @@ enriched AS (
     FALSE AS is_fs,
     COALESCE(et.equip_type, '') AS mapped_equip_type,
     et.optical_port_count AS total_optical_ports,
-    COALESCE(ct.total_cap_m, 0) AS cap_m,
-    COALESCE(ct.cap_summary_label, '') AS cap_summary_label,
-    COALESCE(cr.cap_spec_raw, '') AS cap_spec_raw,
-    (ct.func_mode IS NOT NULL) AS has_cap_entry,
+    COALESCE(ct_exact.total_cap_m, ct_wild.total_cap_m, 0) AS cap_m,
+    COALESCE(ct_exact.cap_summary_label, ct_wild.cap_summary_label, '') AS cap_summary_label,
+    COALESCE(cr_exact.cap_spec_raw, cr_wild.cap_spec_raw, '') AS cap_spec_raw,
+    (ct_exact.func_mode IS NOT NULL OR ct_wild.func_mode IS NOT NULL) AS has_cap_entry,
+    CASE
+      WHEN ct_exact.func_mode IS NOT NULL THEN r.model_name
+      WHEN ct_wild.func_mode IS NOT NULL THEN ''
+      ELSE NULL
+    END AS cap_match_model,
     EXISTS (SELECT 1 FROM cdm_itbbu_bp_map bm WHERE bm.ne_id = r.ne_id AND bm.board_id = r.hw_id) AS in_bp_pool,
     EXISTS (SELECT 1 FROM cdm_itbbu_fiber f WHERE f.ne_id = r.ne_id AND f.source_node = r.hw_id) AS has_downlink_fiber,
     EXISTS (SELECT 1 FROM cdm_itbbu_fiber f WHERE f.ne_id = r.ne_id AND f.target_node = r.hw_id) AS has_uplink_fiber
   FROM base_ru r
   LEFT JOIN stg_equip_type_dict et
     ON et.platform = 'ITBBU' AND et.model_name = r.model_name
-  LEFT JOIN stg_capacity_totals ct
-    ON ct.platform = 'ITBBU' AND ct.func_mode = r.func_mode AND r.func_mode <> ''
-  LEFT JOIN stg_capacity_raw cr
-    ON cr.platform = 'ITBBU' AND cr.func_mode = r.func_mode AND r.func_mode <> ''
+  LEFT JOIN stg_capacity_totals ct_exact
+    ON ct_exact.platform = 'ITBBU' AND ct_exact.model_name = r.model_name AND ct_exact.func_mode = r.func_mode AND r.model_name <> '' AND r.func_mode <> ''
+  LEFT JOIN stg_capacity_totals ct_wild
+    ON ct_wild.platform = 'ITBBU' AND ct_wild.model_name = '' AND ct_wild.func_mode = r.func_mode AND r.func_mode <> ''
+  LEFT JOIN stg_capacity_raw cr_exact
+    ON cr_exact.platform = 'ITBBU' AND cr_exact.model_name = r.model_name AND cr_exact.func_mode = r.func_mode AND r.model_name <> '' AND r.func_mode <> ''
+  LEFT JOIN stg_capacity_raw cr_wild
+    ON cr_wild.platform = 'ITBBU' AND cr_wild.model_name = '' AND cr_wild.func_mode = r.func_mode AND r.func_mode <> ''
 )
 SELECT
   u.*,

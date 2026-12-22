@@ -46,6 +46,7 @@ async function run(): Promise<void> {
         ['30', '5009', '场景9_同成本优先免重平衡', 'SDR'],
         ['30', '5010', '场景10_目标板集中合并迁入', 'SDR'],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR'],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR'],
       ],
       SubRack: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '子架类型', '子架描述信息'],
@@ -61,6 +62,7 @@ async function run(): Promise<void> {
         ['30', '5009', '场景9_同成本优先免重平衡', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
       ],
       SdrDeviceGroup: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式'],
@@ -167,6 +169,16 @@ async function run(): Promise<void> {
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5012: Different board models & different funcModes with SAME support capability (FDL_3_20;NB_3_0.18):
+        //   Slot 6 = BPN_2PORT (M_ALT_FDL3, ONLY 2 ports, hosts 2 cells/2 fibers)
+        //   Slot 7 = BPN0 (M_FDL3, 6 ports, hosts 1 cell/1 fiber)
+        //   -> Must merge into 1 same-capability group, keep BPN0 (6 ports >= 3) & reclaim BPN_2PORT (2 ports < 3)!
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN_2PORT', 'M_ALT_FDL3'],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
       ],
       FiberCable: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '拓扑结构中的上级光口', '拓扑结构中的下级光口'],
@@ -234,6 +246,10 @@ async function run(): Promise<void> {
         ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=8', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=4', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=9', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5011', '场景11', 'SDR', 'Equipment=1,FiberCable=10', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5012: Slot 6 (2 fibers) + Slot 7 (1 fiber)
+        ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
       ],
       ECellEquipmentFunction: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '射频单元应用模式', '使用的RRU', '关联的基带设备'],
@@ -299,6 +315,10 @@ async function run(): Promise<void> {
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=8', '8', '0', 'Equipment=1,Rack=58,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=4'],
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=9', '9', '0', 'Equipment=1,Rack=59,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,ECellEquipmentFunction=10', '10', '0', 'Equipment=1,Rack=60,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        // NE 5012
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
       ],
       EUtranCellFDD: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '用户标识', '小区标识', '基带资源配置', '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)', '频段指示', '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)'],
@@ -351,6 +371,10 @@ async function run(): Promise<void> {
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=3', '3', 'S11-SC3B', '3', 'ENBFunctionFDD=11,ECellEquipmentFunction=5;ENBFunctionFDD=11,ECellEquipmentFunction=6;ENBFunctionFDD=11,ECellEquipmentFunction=7', '1755', '1850', '3', '5', '5'],
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=4', '4', 'S11-Single2', '4', 'ENBFunctionFDD=11,ECellEquipmentFunction=8', '1755', '1850', '3', '5', '5'],
         ['30', '5011', 'SDR', 'ENBFunctionFDD=11,EUtranCellFDD=5', '5', 'S11-SC2', '5', 'ENBFunctionFDD=11,ECellEquipmentFunction=9;ENBFunctionFDD=11,ECellEquipmentFunction=10', '1755', '1850', '3', '5', '5'],
+        // NE 5012
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=1', '1', 'S12-Cell1', '1', 'ENBFunctionFDD=12,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=2', '2', 'S12-Cell2', '2', 'ENBFunctionFDD=12,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=3', '3', 'S12-Cell3', '3', 'ENBFunctionFDD=12,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
       ],
     });
 
@@ -368,6 +392,7 @@ async function run(): Promise<void> {
       sdr_capacity: [
         ['单板功能模式', '支持能力'],
         ['M_FDL3', 'FDL_3_20;NB_3_0.18'],
+        ['M_ALT_FDL3', 'NB_3_0.18;FDL_3_20'],
         ['M_FDL4', 'FDL_4_20;NB_3_0.18'],
         ['M_FDL5', 'FDL_5_20;NB_3_0.18'],
       ],
@@ -495,8 +520,18 @@ async function run(): Promise<void> {
     assert.equal(Number(p11[1]['执行顺序']), 2);
     assert.equal(Number(p11[1]['需倒纤数']), 2);
 
+    // Case 12: Cross-model + cross-funcMode boards with SAME canonical support capability can reclaim,
+    // strictly respecting each board's own optical port ceiling (must keep 6-port BPN0 and reclaim 2-port BPN_2PORT)!
+    const c12 = byNe('5012');
+    assert.ok(c12);
+    assert.equal(Number(c12['现有板数']), 2, 'Cross-model boards with same support capability must merge into 1 group');
+    assert.equal(Number(c12['腾挪新增可退板数']), 1);
+    assert.equal(Number(c12['需倒纤总根数']), 2, 'Must move 2 fibers from 2-port BPN_2PORT onto 6-port BPN0');
+    assert.ok(String(c12['建议保留板']).includes('R1_S7,BPN0'), 'Must retain 6-port BPN0');
+    assert.ok(String(c12['建议拔出退旧板']).includes('R1_S6,BPN_2PORT'), 'Must reclaim 2-port BPN_2PORT');
+
     console.log(
-      '  ✓ All 11 SDR reclaim + min-step optimizer + CFS/FS + supercell atomic packing cases verified!'
+      '  ✓ All 12 SDR reclaim + cross-model same-capability + min-step optimizer + CFS/FS + supercell atomic packing cases verified!'
     );
     console.log('\nALL SDR RECLAIM & CFS/FS TESTS PASSED ✓');
   } finally {

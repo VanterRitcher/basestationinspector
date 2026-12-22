@@ -193,6 +193,7 @@ async function run(): Promise<void> {
         ['子网', '网元ID', '网元名称', '网元类型'],
         ['20', '3001', '老城广场SDR', 'SDR'],
         ['20', '3002', '地下车库一体化SDR', 'SDR'],
+        ['20', '3003', 'BPL1与BPL1A区分测试SDR', 'SDR'],
       ],
       SubRack: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '子架类型', '子架描述信息'],
@@ -201,15 +202,19 @@ async function run(): Promise<void> {
         ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=61,SubRack=1', '14', '大厅pRRU61'],
         ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=62,SubRack=1', '14', '走廊pRRU62'],
         ['20', '3002', '地下车库一体化SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '5', '车库微站一体化'],
+        ['20', '3003', 'BPL1与BPL1A区分测试SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'B8200机框'],
       ],
       SdrDeviceGroup: [
-        ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式'],
-        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'S_FDL_NB'],
-        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'CC16', ''],
-        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'PB1124', ''],
-        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=61,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'R8119', ''],
-        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=62,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'R8119', ''],
-        ['20', '3002', '地下车库一体化SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'BS8912', 'S_FDL_NB'],
+        ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '物理板类型', '单板功能模式'],
+        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', '', 'S_FDL_NB'],
+        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'CC16', '', ''],
+        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'PB1124', '', ''],
+        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=61,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'R8119', '', ''],
+        ['20', '3001', '老城广场SDR', 'SDR', 'Equipment=1,Rack=62,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'R8119', '', ''],
+        ['20', '3002', '地下车库一体化SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'BS8912', '', 'S_FDL_NB'],
+        // NE 3003: Both rows have 单板产品信息_产品名称='BPL1' and SAME 单板功能模式='S_FDL_NB', differentiated ONLY by 物理板类型 (1->BPL1, 32->BPL1A)
+        ['20', '3003', 'BPL1与BPL1A区分测试SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPL1', '1', 'S_FDL_NB'],
+        ['20', '3003', 'BPL1与BPL1A区分测试SDR', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPL1', '32', 'S_FDL_NB'],
       ],
       FiberCable: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '拓扑结构中的上级光口', '拓扑结构中的下级光口'],
@@ -282,18 +287,24 @@ async function run(): Promise<void> {
       sdr_equip_type: [
         ['单板产品信息_产品名称', '设备类型', '光口数'],
         ['BPN0', '基带板', 6],
+        ['BPL1', '基带板', 3],
+        ['BPL1A', '基带板', 6],
         ['CC16', '主控板', 0],
         ['PB1124', 'PB', 2],
         ['R8119', 'PRRU', 0],
         ['BS8912', '一体化设备', 0],
       ],
       itbbu_capacity: [
-        ['设备功能模式', '支持能力'],
-        ['M_NR_FDL', 'NR_3_100;FDL_6_20;NB_3_0.18'],
+        ['设备名称', '设备功能模式', '支持能力'],
+        ['VBPd04', 'M_NR_FDL', 'NR_3_100;FDL_6_20;NB_3_0.18'],
+        ['VBPc5', 'M_NR_FDL', 'NR_1_100;FDL_3_20'],
       ],
       sdr_capacity: [
-        ['单板功能模式', '支持能力'],
-        ['S_FDL_NB', 'FDL_3_20;NB_3_0.18'],
+        ['单板产品信息_产品名称', '单板功能模式', '支持能力'],
+        ['BPN0', 'S_FDL_NB', 'FDL_3_20;NB_3_0.18'],
+        ['BS8912', 'S_FDL_NB', 'FDL_3_20;NB_3_0.18'],
+        ['BPL1', 'S_FDL_NB', 'FDL_3_20;NB_3_0.18'],
+        ['BPL1A', 'S_FDL_NB', 'FDL_6_20;NB_6_0.18'],
       ],
     });
 
@@ -311,7 +322,7 @@ async function run(): Promise<void> {
     assert.equal(summary.capabilities.mode, 'rule-pack');
     assert.equal(summary.capabilities.hasTopology, true, 'Unified v_ui_* topology views should be active');
     assert.equal(summary.capabilities.hasCellTree, true);
-    assert.equal(summary.neCount, 3, 'Should discover 1 ITBBU + 2 SDR NEs');
+    assert.equal(summary.neCount, 4, 'Should discover 1 ITBBU + 3 SDR NEs');
     assert.equal(
       summary.capabilities.danglingRefCount,
       0,
@@ -389,6 +400,37 @@ async function run(): Promise<void> {
     assert.equal(aioTopo.cells.length, 1);
     assert.equal(aioTopo.cells[0].alerts.length, 0, 'All-in-one device cell should have zero missing-RF errors');
 
+    // Verify SDR BPL1 (物理板类型=1) vs BPL1A (物理板类型=32) model normalization & composite (model, func_mode) capacity lookup
+    const bplTopo = await engine.queryNeTopology('20-3003');
+    assert.equal(bplTopo.boards.length, 2, 'NE 3003 should have 2 baseband boards (BPL1 & BPL1A)');
+    const bpl1Board = bplTopo.boards.find((b) => b.board_id === 'R1_S2');
+    const bpl1aBoard = bplTopo.boards.find((b) => b.board_id === 'R1_S3');
+    assert.ok(bpl1Board && bpl1aBoard);
+    assert.equal(bpl1Board.board_model, 'BPL1', '物理板类型=1 must remain BPL1');
+    assert.equal(bpl1Board.ext['total_optical_ports'], 3, 'BPL1 should match sdr_equip_type BPL1 (3 ports)');
+    assert.ok(bpl1Board.capacity_label.includes('FDL:3×20M'), 'BPL1 should match sdr_capacity (BPL1, S_FDL_NB)');
+    assert.equal(bpl1aBoard.board_model, 'BPL1A', '物理板类型=32 must normalize to BPL1A');
+    assert.equal(bpl1aBoard.ext['total_optical_ports'], 6, 'BPL1A should match sdr_equip_type BPL1A (6 ports)');
+    assert.ok(bpl1aBoard.capacity_label.includes('FDL:6×20M'), 'BPL1A should match sdr_capacity (BPL1A, S_FDL_NB)');
+
+    // Verify capacity view separates BPL1 and BPL1A cleanly
+    const capView3003 = summary.views.find((v) => v.id === 'view_capacity_check');
+    assert.ok(capView3003);
+    const capRows3003 = await engine.queryDataset({ tableName: capView3003.tableName, page: 1, pageSize: 50 });
+    const bpl1CapRow = capRows3003.rows.find((r) => String(r['网元id']) === '3003' && String(r['基带板型号']) === 'BPL1');
+    const bpl1aCapRow = capRows3003.rows.find((r) => String(r['网元id']) === '3003' && String(r['基带板型号']) === 'BPL1A');
+    assert.ok(bpl1CapRow && String(bpl1CapRow['支持能力']).includes('FDL 20M 3'));
+    assert.ok(bpl1aCapRow && String(bpl1aCapRow['支持能力']).includes('FDL 20M 6'));
+
+    // Verify reclaim summary isolates BPL1 and BPL1A into two separate model groups!
+    const reclaimView = summary.views.find((v) => v.id === 'sdr_board_reclaim_summary');
+    assert.ok(reclaimView);
+    const reclaimRows = await engine.queryDataset({ tableName: reclaimView.tableName, page: 1, pageSize: 50 });
+    const r3003 = reclaimRows.rows.filter((r) => String(r['网元ID']) === '3003');
+    assert.equal(r3003.length, 2, 'BPL1 and BPL1A must be in separate reclaim groups');
+    assert.ok(r3003.some((r) => String(r['基带板型号']) === 'BPL1' && String(r['单板光口数']) === '3 口'));
+    assert.ok(r3003.some((r) => String(r['基带板型号']) === 'BPL1A' && String(r['单板光口数']) === '6 口'));
+
     // Verify optical port overflow YAML check caught PB_40 (3 > 2)
     const portOverflowCheck = summary.checks.find((c) => c.id === 'chk_optical_port_overflow');
     assert.ok(portOverflowCheck && portOverflowCheck.rowCount === 1, 'PB_40 optical port overflow should be caught by YAML rule');
@@ -411,7 +453,7 @@ async function run(): Promise<void> {
 
     console.log('[v2-test] 3. Verifying SDR-only partial import resilience (zero ITBBU files)...');
     const sdrOnlySummary = await engine.executeRulePack(packDir, undefined, [sdrPath, dictPath]);
-    assert.equal(sdrOnlySummary.neCount, 2, 'SDR-only run should cleanly discover 2 SDR NEs');
+    assert.equal(sdrOnlySummary.neCount, 3, 'SDR-only run should cleanly discover 3 SDR NEs');
     assert.equal(sdrOnlySummary.capabilities.hasTopology, true);
 
     console.log(

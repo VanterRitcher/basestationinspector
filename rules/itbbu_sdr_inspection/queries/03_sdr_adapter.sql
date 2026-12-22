@@ -126,7 +126,7 @@ base_dg AS (
     sdr_hw_key("LDN") AS hw_id,
     norm_id(regexp_extract(TRIM("LDN"), 'Rack=([^,;]+)', 1)) AS rack_no,
     norm_id(regexp_extract(TRIM("LDN"), 'Slot=([^,;]+)', 1)) AS slot_no,
-    TRIM("单板产品信息_产品名称") AS model_name,
+    norm_sdr_model("单板产品信息_产品名称", "物理板类型") AS model_name,
     COALESCE(NULLIF(TRIM("单板功能模式"), ''), '') AS func_mode,
     _source_file,
     _row_num
@@ -168,10 +168,15 @@ enriched AS (
         ELSE NULL
       END
     ) AS total_optical_ports,
-    COALESCE(ct.total_cap_m, 0) AS cap_m,
-    COALESCE(ct.cap_summary_label, '') AS cap_summary_label,
-    COALESCE(cr.cap_spec_raw, '') AS cap_spec_raw,
-    (ct.func_mode IS NOT NULL) AS has_cap_entry,
+    COALESCE(ct_exact.total_cap_m, ct_wild.total_cap_m, 0) AS cap_m,
+    COALESCE(ct_exact.cap_summary_label, ct_wild.cap_summary_label, '') AS cap_summary_label,
+    COALESCE(cr_exact.cap_spec_raw, cr_wild.cap_spec_raw, '') AS cap_spec_raw,
+    (ct_exact.func_mode IS NOT NULL OR ct_wild.func_mode IS NOT NULL) AS has_cap_entry,
+    CASE
+      WHEN ct_exact.func_mode IS NOT NULL THEN d.model_name
+      WHEN ct_wild.func_mode IS NOT NULL THEN ''
+      ELSE NULL
+    END AS cap_match_model,
     EXISTS (SELECT 1 FROM stg_sdr_used_as_bp ub WHERE ub.ne_id = d.ne_id AND ub.board_id = d.hw_id) AS in_bp_pool,
     EXISTS (SELECT 1 FROM cdm_sdr_fiber f WHERE f.ne_id = d.ne_id AND f.source_node = d.hw_id) AS has_downlink_fiber,
     -- FS 通过机框背板与所有基带板互联，无需上联光纤，视作有上联连接以避免误报孤立硬件
@@ -182,8 +187,14 @@ enriched AS (
   FROM base_dg d
   LEFT JOIN subrack_norm sr ON sr.ne_id = d.ne_id AND sr.rack_no = d.rack_no
   LEFT JOIN stg_equip_type_dict et ON et.platform = 'SDR' AND et.model_name = d.model_name
-  LEFT JOIN stg_capacity_totals ct ON ct.platform = 'SDR' AND ct.func_mode = d.func_mode AND d.func_mode <> ''
-  LEFT JOIN stg_capacity_raw cr ON cr.platform = 'SDR' AND cr.func_mode = d.func_mode AND d.func_mode <> ''
+  LEFT JOIN stg_capacity_totals ct_exact
+    ON ct_exact.platform = 'SDR' AND ct_exact.model_name = d.model_name AND ct_exact.func_mode = d.func_mode AND d.model_name <> '' AND d.func_mode <> ''
+  LEFT JOIN stg_capacity_totals ct_wild
+    ON ct_wild.platform = 'SDR' AND ct_wild.model_name = '' AND ct_wild.func_mode = d.func_mode AND d.func_mode <> ''
+  LEFT JOIN stg_capacity_raw cr_exact
+    ON cr_exact.platform = 'SDR' AND cr_exact.model_name = d.model_name AND cr_exact.func_mode = d.func_mode AND d.model_name <> '' AND d.func_mode <> ''
+  LEFT JOIN stg_capacity_raw cr_wild
+    ON cr_wild.platform = 'SDR' AND cr_wild.model_name = '' AND cr_wild.func_mode = d.func_mode AND d.func_mode <> ''
 )
 SELECT
   u.*,

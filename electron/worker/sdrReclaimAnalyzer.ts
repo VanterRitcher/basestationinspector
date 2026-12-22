@@ -18,6 +18,7 @@ interface SdrBoardInfo {
   funcMode: string;
   capSummary: string;
   hasCapEntry: boolean;
+  capMatchModel: string | null;
   totalOpticalPorts: number | null;
   usedOpticalPorts: number;
 }
@@ -66,6 +67,8 @@ interface MigrationBundle {
 interface BoardBinState {
   boardId: string;
   slotLabel: string;
+  boardModel: string;
+  totalOpticalPorts: number | null;
   usedByRat: Map<string, { carriers: number; bwM: number }>;
   usedOpticalPorts: number;
   assignedBundles: MigrationBundle[];
@@ -173,7 +176,6 @@ function canPlaceBundle(
   bin: BoardBinState,
   bundle: MigrationBundle,
   ratCaps: Map<string, RatCapLimit>,
-  totalOpticalPorts: number | null,
   checkPorts: boolean
 ): boolean {
   // 1. Check per-RAT carrier count, total bandwidth, and max single carrier bandwidth
@@ -187,13 +189,60 @@ function canPlaceBundle(
     if (cap.maxPerBwM > 0 && dem.maxSingleBwM > cap.maxPerBwM + 0.001) return false;
   }
 
-  // 2. Check optical port ceiling on target board (strictly same-board fiber re-patching)
+  // 2. Check per-board optical port ceiling (each board in a same-capability group may have its own model port count!)
   if (checkPorts && bundle.opticalPortsNeeded > 0) {
-    if (totalOpticalPorts === null) return false;
-    if (bin.usedOpticalPorts + bundle.opticalPortsNeeded > totalOpticalPorts) return false;
+    if (bin.totalOpticalPorts === null) return false;
+    if (bin.usedOpticalPorts + bundle.opticalPortsNeeded > bin.totalOpticalPorts) return false;
   }
 
   return true;
+}
+
+function buildCanonicalCapKey(ratCaps: Map<string, RatCapLimit>): string {
+  return Array.from(ratCaps.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([rat, c]) => `${rat}:${c.maxCarriers}:${c.maxPerBwM}:${c.maxTotalBwM}`)
+    .join(';');
+}
+
+function formatGroupModels(boards: SdrBoardInfo[]): { text: string; isMixed: boolean } {
+  const counts = new Map<string, number>();
+  for (const b of boards) {
+    counts.set(b.boardModel, (counts.get(b.boardModel) ?? 0) + 1);
+  }
+  if (counts.size <= 1) {
+    return { text: boards[0]?.boardModel ?? '', isMixed: false };
+  }
+  const text = Array.from(counts.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([m, cnt]) => `${m}×${cnt}`)
+    .join(' + ');
+  return { text, isMixed: true };
+}
+
+function formatGroupFuncModes(boards: SdrBoardInfo[]): string {
+  const modes = Array.from(new Set(boards.map((b) => b.funcMode).filter(Boolean))).sort();
+  return modes.length > 0 ? modes.join(' / ') : '—';
+}
+
+function formatGroupPortSpec(boards: SdrBoardInfo[]): string {
+  const distinctPorts = new Set(boards.map((b) => b.totalOpticalPorts));
+  if (distinctPorts.size === 1) {
+    const only = Array.from(distinctPorts)[0];
+    return only !== null ? `${only} 口` : '未配置';
+  }
+  const byModel = new Map<string, number | null>();
+  for (const b of boards) {
+    if (!byModel.has(b.boardModel)) byModel.set(b.boardModel, b.totalOpticalPorts);
+  }
+  return Array.from(byModel.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([m, p]) => `${m}:${p !== null ? `${p}口` : '未配置'}`)
+    .join(' / ');
+}
+
+function formatBoardTag(b: SdrBoardInfo, showModel: boolean): string {
+  return showModel ? `${b.slotLabel}(${b.boardId},${b.boardModel})` : `${b.slotLabel}(${b.boardId})`;
 }
 
 function placeBundle(bin: BoardBinState, bundle: MigrationBundle): void {
@@ -224,6 +273,8 @@ function cloneBins(bins: BoardBinState[]): BoardBinState[] {
   return bins.map((b) => ({
     boardId: b.boardId,
     slotLabel: b.slotLabel,
+    boardModel: b.boardModel,
+    totalOpticalPorts: b.totalOpticalPorts,
     usedByRat: new Map(Array.from(b.usedByRat.entries()).map(([k, v]) => [k, { ...v }])),
     usedOpticalPorts: b.usedOpticalPorts,
     assignedBundles: [...b.assignedBundles],
@@ -348,6 +399,8 @@ function makeEmptyBins(boards: SdrBoardInfo[]): BoardBinState[] {
   return boards.map((b) => ({
     boardId: b.boardId,
     slotLabel: b.slotLabel,
+    boardModel: b.boardModel,
+    totalOpticalPorts: b.totalOpticalPorts,
     usedByRat: new Map(),
     usedOpticalPorts: 0,
     assignedBundles: [],
@@ -434,6 +487,10 @@ function generateCandidateSubsets(
       (cellW.get(b.boardId) ?? 0) - (cellW.get(a.boardId) ?? 0) ||
       (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
       a.slotNum - b.slotNum,
+    (a, b) =>
+      (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) ||
+      (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
+      a.slotNum - b.slotNum,
   ];
 
   const seeds: SdrBoardInfo[][] = [];
@@ -467,7 +524,6 @@ function solvePacking(
   initialBins: BoardBinState[],
   bundlesToPlace: MigrationBundle[],
   ratCaps: Map<string, RatCapLimit>,
-  totalOpticalPorts: number | null,
   checkPorts: boolean,
   keptIds?: Set<string>
 ): BoardBinState[] | null {
@@ -486,7 +542,7 @@ function solvePacking(
     let bestBin: BoardBinState | null = null;
     let bestScore = Infinity;
     for (const bin of ffdBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, checkPorts)) continue;
+      if (!canPlaceBundle(bin, bundle, ratCaps, checkPorts)) continue;
       const d = keptIds ? bundleMoveDelta(bundle, bin.boardId, keptIds) : null;
       // Prefer: (1) minimum fiber/cell delta (for multi-board bundles), (2) consolidating same-source moves onto same dst board, (3) tightest fit
       let newPairPenalty = 0;
@@ -496,8 +552,8 @@ function solvePacking(
         }
       }
       const remPorts =
-        totalOpticalPorts !== null
-          ? totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
+        bin.totalOpticalPorts !== null
+          ? bin.totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
           : 0;
       const score =
         (d ? d.fiberMoves * 100000 + d.movedCells * 1000 : 0) +
@@ -548,8 +604,8 @@ function solvePacking(
       : bins;
 
     for (const bin of orderedBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, checkPorts)) continue;
-      const sig = `${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
+      if (!canPlaceBundle(bin, bundle, ratCaps, checkPorts)) continue;
+      const sig = `${bin.totalOpticalPorts ?? 'null'}:${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
         .sort((a, b) => a[0].localeCompare(b[0]))
         .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
         .join(',')}`;
@@ -574,7 +630,6 @@ function solveMinCostRebalanceForSubset(
   keptBoards: SdrBoardInfo[],
   bundles: MigrationBundle[],
   ratCaps: Map<string, RatCapLimit>,
-  totalOpticalPorts: number | null,
   initialBestCost: MoveCost | null
 ): ReclaimSolution | null {
   const keptIds = new Set(keptBoards.map((b) => b.boardId));
@@ -597,11 +652,11 @@ function solveMinCostRebalanceForSubset(
     let chosen: BoardBinState | null = null;
     let chosenScore = Infinity;
     for (const bin of heurBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, true)) continue;
+      if (!canPlaceBundle(bin, bundle, ratCaps, true)) continue;
       const d = bundleMoveDelta(bundle, bin.boardId, keptIds);
       const remPorts =
-        totalOpticalPorts !== null
-          ? totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
+        bin.totalOpticalPorts !== null
+          ? bin.totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
           : 0;
       const score =
         d.fiberMoves * 1000000 +
@@ -713,7 +768,7 @@ function solveMinCostRebalanceForSubset(
 
     // Order candidate bins by incremental move cost (stay-put home board ALWAYS tried first!)
     const candidates = bins
-      .filter((bin) => canPlaceBundle(bin, bundle, ratCaps, totalOpticalPorts, true))
+      .filter((bin) => canPlaceBundle(bin, bundle, ratCaps, true))
       .map((bin) => ({ bin, delta: bundleMoveDelta(bundle, bin.boardId, keptIds) }))
       .sort(
         (a, b) =>
@@ -723,7 +778,7 @@ function solveMinCostRebalanceForSubset(
           a.delta.rebalanceSteps - b.delta.rebalanceSteps
       );
 
-    // Symmetry breaking ONLY among non-home bins that have 0 future home bundles
+    // Symmetry breaking ONLY among non-home bins that have 0 future home bundles AND identical optical port ceiling
     const seenNeutralSig = new Set<string>();
 
     for (const { bin, delta } of candidates) {
@@ -736,7 +791,7 @@ function solveMinCostRebalanceForSubset(
       const isNeutral =
         !bundle.sourceBoards.has(bin.boardId) && (remainingHomeCount.get(bin.boardId) ?? 0) === 0;
       if (isNeutral) {
-        const sig = `${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
+        const sig = `${bin.totalOpticalPorts ?? 'null'}:${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
           .sort((a, b) => a[0].localeCompare(b[0]))
           .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
           .join(',')}`;
@@ -769,14 +824,21 @@ function solveMinCostRebalanceForSubset(
 function relabelBinsToOptimalBoards(
   abstractBins: BoardBinState[],
   activeBoards: SdrBoardInfo[]
-): ReclaimSolution {
+): ReclaimSolution | null {
   const k = abstractBins.length;
   const M = activeBoards.length;
+  const INFEASIBLE = 1e13;
 
-  // Build cost matrix C[i][j] = cost of assigning abstractBin i to physical board j
+  // Build cost matrix C[i][j] = cost of assigning abstractBin i to physical board j (enforcing per-board optical port ceiling!)
   const costMatrix: number[][] = Array.from({ length: k }, (_, i) => {
     const bin = abstractBins[i];
     return activeBoards.map((board) => {
+      if (
+        bin.usedOpticalPorts > 0 &&
+        (board.totalOpticalPorts === null || board.totalOpticalPorts < bin.usedOpticalPorts)
+      ) {
+        return INFEASIBLE;
+      }
       let fibersSaved = 0;
       let stepsSaved = 0;
       let cellsSaved = 0;
@@ -850,10 +912,18 @@ function relabelBinsToOptimalBoards(
   const relabeledBins: BoardBinState[] = [];
   for (let i = 0; i < k; i++) {
     const board = activeBoards[assignedBoardIdx[i]];
+    if (
+      abstractBins[i].usedOpticalPorts > 0 &&
+      (board.totalOpticalPorts === null || board.totalOpticalPorts < abstractBins[i].usedOpticalPorts)
+    ) {
+      return null;
+    }
     keptBoards.push(board);
     relabeledBins.push({
       boardId: board.boardId,
       slotLabel: board.slotLabel,
+      boardModel: board.boardModel,
+      totalOpticalPorts: board.totalOpticalPorts,
       usedByRat: new Map(
         Array.from(abstractBins[i].usedByRat.entries()).map(([rk, rv]) => [rk, { ...rv }])
       ),
@@ -873,14 +943,13 @@ function relabelBinsToOptimalBoards(
  * Finds the minimum-migration-cost packing of all bundles onto k boards chosen from activeBoards.
  * Stage A: Zero-rebalance across candidate k-subsets in admissible LB order (instant optimality for 95%+ NEs).
  * Stage B: Stay-put-first Branch-and-Bound for subsets whose LB can still beat bestCost.
- * Stage C: Large-instance fallback (FFD + Hungarian physical board relabeling).
+ * Stage C: Large-instance fallback (FFD on highest-port boards + Hungarian physical board relabeling).
  */
 function findOptimalKBoardSolution(
   activeBoards: SdrBoardInfo[],
   bundles: MigrationBundle[],
   k: number,
-  ratCaps: Map<string, RatCapLimit>,
-  totalOpticalPorts: number | null
+  ratCaps: Map<string, RatCapLimit>
 ): ReclaimSolution | null {
   const candidates = generateCandidateSubsets(activeBoards, bundles, k)
     .map((keptBoards) => ({
@@ -906,7 +975,7 @@ function findOptimalKBoardSolution(
         const onlySrc = Array.from(bundle.sourceBoards)[0];
         if (keptIds.has(onlySrc)) {
           const targetBin = fixedBinById.get(onlySrc)!;
-          if (!canPlaceBundle(targetBin, bundle, ratCaps, totalOpticalPorts, true)) {
+          if (!canPlaceBundle(targetBin, bundle, ratCaps, true)) {
             fixedValid = false;
             break;
           }
@@ -922,7 +991,6 @@ function findOptimalKBoardSolution(
       fixedBins,
       movableBundles,
       ratCaps,
-      totalOpticalPorts,
       true,
       keptIds
     );
@@ -946,7 +1014,6 @@ function findOptimalKBoardSolution(
       keptBoards,
       bundles,
       ratCaps,
-      totalOpticalPorts,
       bestSol?.cost ?? null
     );
     if (sol && (!bestSol || compareMoveCost(sol.cost, bestSol.cost) < 0)) {
@@ -954,13 +1021,15 @@ function findOptimalKBoardSolution(
     }
   }
 
-  // Stage C: Large-N fallback -> abstract FFD packing + exact Hungarian physical board matching
+  // Stage C: Large-N fallback -> abstract FFD packing on highest-port boards + exact Hungarian physical board matching
   if (!bestSol) {
+    const topPortBoards = [...activeBoards]
+      .sort((a, b) => (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) || a.slotNum - b.slotNum)
+      .slice(0, k);
     const abstractBins = solvePacking(
-      makeEmptyBins(activeBoards.slice(0, k)),
+      makeEmptyBins(topPortBoards),
       bundles,
       ratCaps,
-      totalOpticalPorts,
       true
     );
     if (abstractBins) {
@@ -1022,8 +1091,8 @@ async function tableExists(conn: DuckDBConnection, name: string): Promise<boolea
 /**
  * Runs SDR physical board pull-out / reclamation analysis on the active CDM tables.
  * Enforces:
- *   1. Same NE + Same Board Model + Same Function Mode (excluding all-in-one SubRack=5, CFS, FS)
- *   2. Strict same-board fiber re-patching (carrier & direct FiberCable move together to same board; FS uses 0 ports)
+ *   1. Same NE + Same Support Capability (cross-model / cross-funcMode allowed; excluding all-in-one SubRack=5, CFS, FS)
+ *   2. Strict same-board fiber re-patching respecting each target board's own optical port ceiling (FS uses 0 ports)
  *   3. Supercells are atomic and never split across boards
  *   4. Per-RAT capacity ceiling (FDL + NB) + optical port ceiling (`光口数`) verified simultaneously
  *
@@ -1060,6 +1129,7 @@ export async function runSdrBoardReclaimAnalysis(
       b.func_mode,
       COALESCE(NULLIF(b.cap_summary_label, ''), '未配置能力') AS cap_summary,
       b.has_cap_entry,
+      b.cap_match_model,
       b.total_optical_ports,
       b.used_optical_ports
     FROM stg_board_cap b
@@ -1081,25 +1151,28 @@ export async function runSdrBoardReclaimAnalysis(
     funcMode: toStr(r.func_mode),
     capSummary: toStr(r.cap_summary),
     hasCapEntry: toBool(r.has_cap_entry),
+    capMatchModel: r.cap_match_model === null || r.cap_match_model === undefined ? null : toStr(r.cap_match_model),
     totalOpticalPorts: toNullableInt(r.total_optical_ports),
     usedOpticalPorts: toNum(r.used_optical_ports, 0),
   }));
 
-  // 2. Load SDR per-RAT capacity rules by func_mode
+  // 2. Load SDR per-RAT capacity rules keyed by (model_name, func_mode)
   const capReader = await conn.runAndReadAll(`
-    SELECT func_mode, tech_group, max_carriers, max_per_bw_m, max_total_bw_m
+    SELECT model_name, func_mode, tech_group, max_carriers, max_per_bw_m, max_total_bw_m
     FROM stg_capacity_rat
     WHERE platform = 'SDR'
   `);
-  const capByMode = new Map<string, Map<string, RatCapLimit>>();
+  const capByModelMode = new Map<string, Map<string, RatCapLimit>>();
   for (const r of capReader.getRowObjectsJson() as Record<string, unknown>[]) {
+    const model = toStr(r.model_name);
     const mode = toStr(r.func_mode);
     const rat = toStr(r.tech_group);
     if (!mode || !rat) continue;
-    let m = capByMode.get(mode);
+    const key = `${model}||${mode}`;
+    let m = capByModelMode.get(key);
     if (!m) {
       m = new Map();
-      capByMode.set(mode, m);
+      capByModelMode.set(key, m);
     }
     m.set(rat, {
       maxCarriers: toNum(r.max_carriers, 0),
@@ -1203,10 +1276,16 @@ export async function runSdrBoardReclaimAnalysis(
     trunkByNeCable.set(`${info.neId}||${info.cableId}`, info);
   }
 
-  // 5. Group SDR boards by (neId, boardModel, funcMode)
+  // 5. Group SDR boards by (neId, canonical Support Capability) — boards with the same support capability can migrate across models/modes!
+  //    Boards missing a capability entry remain grouped by (neId, boardModel, funcMode) for clear missing-dict reporting.
   const boardGroups = new Map<string, SdrBoardInfo[]>();
   for (const b of allBoards) {
-    const gk = `${b.neId}||${b.boardModel}||${b.funcMode}`;
+    const capLookupKey = b.capMatchModel !== null ? `${b.capMatchModel}||${b.funcMode}` : '';
+    const bRatCaps = capLookupKey ? capByModelMode.get(capLookupKey) : undefined;
+    const gk =
+      b.hasCapEntry && bRatCaps && bRatCaps.size > 0
+        ? `${b.neId}||CAP||${buildCanonicalCapKey(bRatCaps)}`
+        : `${b.neId}||NOCAP||${b.boardModel}||${b.funcMode}`;
     const list = boardGroups.get(gk) ?? [];
     list.push(b);
     boardGroups.set(gk, list);
@@ -1220,8 +1299,14 @@ export async function runSdrBoardReclaimAnalysis(
     const neId = first.neId;
     const boardIdSet = new Set(boards.map((b) => b.boardId));
     const boardById = new Map(boards.map((b) => [b.boardId, b]));
-    const ratCaps = capByMode.get(first.funcMode) ?? new Map<string, RatCapLimit>();
-    const totalOpticalPorts = first.totalOpticalPorts;
+    const capLookupKey =
+      first.capMatchModel !== null ? `${first.capMatchModel}||${first.funcMode}` : '';
+    const ratCaps = (capLookupKey ? capByModelMode.get(capLookupKey) : undefined) ?? new Map<string, RatCapLimit>();
+    const modelMeta = formatGroupModels(boards);
+    const groupModelText = modelMeta.text;
+    const isMixedModels = modelMeta.isMixed;
+    const groupFuncModeText = formatGroupFuncModes(boards);
+    const portSpec = formatGroupPortSpec(boards);
 
     const neCells = (cellsByNe.get(neId) ?? []).filter((c) => boardIdSet.has(c.bpKey));
 
@@ -1247,7 +1332,8 @@ export async function runSdrBoardReclaimAnalysis(
         const bTrunks = trunksByNeBoard.get(`${neId}||${b.boardId}`) ?? [];
         const portTxt =
           b.totalOpticalPorts !== null ? `${bTrunks.length}/${b.totalOpticalPorts}口` : `${bTrunks.length}口`;
-        return `${b.slotLabel}(${bCells.length}载,${portTxt})`;
+        const prefix = isMixedModels ? `${b.slotLabel}[${b.boardModel}]` : b.slotLabel;
+        return `${prefix}(${bCells.length}载,${portTxt})`;
       })
       .join(' | ');
 
@@ -1264,16 +1350,14 @@ export async function runSdrBoardReclaimAnalysis(
       }
     }
 
-    const portSpec = totalOpticalPorts !== null ? `${totalOpticalPorts} 口` : '未配置';
-
     // Handle missing capability dictionary
     if (!first.hasCapEntry) {
       summaryRows.push({
         _ne_id: neId,
         neId: first.meid,
         neName: first.neName,
-        boardModel: first.boardModel,
-        funcMode: first.funcMode || '—',
+        boardModel: groupModelText,
+        funcMode: groupFuncModeText,
         capSummary: first.capSummary,
         portSpec,
         totalBoards: boards.length,
@@ -1283,11 +1367,11 @@ export async function runSdrBoardReclaimAnalysis(
         minRetainedBoards: activeBoards.length,
         verdict: idleBoards.length > 0 ? '已有空板(缺少能力字典)' : '缺少能力字典',
         boardLoadDetail,
-        keptBoardsText: activeBoards.map((b) => `${b.slotLabel}(${b.boardId})`).join(', ') || '—',
-        reclaimBoardsText: idleBoards.map((b) => `${b.slotLabel}(${b.boardId})[空板]`).join(', ') || '—',
+        keptBoardsText: activeBoards.map((b) => formatBoardTag(b, isMixedModels)).join(', ') || '—',
+        reclaimBoardsText: idleBoards.map((b) => `${formatBoardTag(b, isMixedModels)}[空板]`).join(', ') || '—',
         totalMigrationSteps: 0,
         totalFiberMoves: 0,
-        note: '请在 sdr_capacity 字典中配置该单板功能模式的支持能力',
+        note: '请在 sdr_capacity 字典中配置该单板型号与功能模式的支持能力',
       });
       continue;
     }
@@ -1390,8 +1474,7 @@ export async function runSdrBoardReclaimAnalysis(
           orderedActive,
           bundles,
           k,
-          ratCaps,
-          totalOpticalPorts
+          ratCaps
         );
         if (sol) {
           bestK = k;
@@ -1409,11 +1492,10 @@ export async function runSdrBoardReclaimAnalysis(
         makeEmptyBins(orderedActive.slice(0, M - 1)),
         bundles,
         ratCaps,
-        totalOpticalPorts,
         false
       );
       if (capOnlySol) {
-        if (totalOpticalPorts === null) {
+        if (orderedActive.some((b) => b.totalOpticalPorts === null)) {
           missingPortDict = true;
         } else {
           blockedByPorts = true;
@@ -1472,10 +1554,12 @@ export async function runSdrBoardReclaimAnalysis(
             .map((bid) => {
               const info = boardById.get(bid);
               const tag = keptIdSet.has(bid) ? '[保留板腾让]' : '';
-              return info ? `${info.slotLabel}(${bid})${tag}` : `${bid}${tag}`;
+              return info ? `${formatBoardTag(info, isMixedModels)}${tag}` : `${bid}${tag}`;
             })
             .join(' + ');
-          const dstLabel = `${bin.slotLabel}(${bin.boardId})`;
+          const dstLabel = dstInfo
+            ? formatBoardTag(dstInfo, isMixedModels)
+            : `${bin.slotLabel}(${bin.boardId})`;
 
           let bundleType = '普通小区';
           if (bundle.cells.length === 0) bundleType = '无小区光纤';
@@ -1535,7 +1619,7 @@ export async function runSdrBoardReclaimAnalysis(
           _ne_id: neId,
           neId: first.meid,
           neName: first.neName,
-          boardModel: first.boardModel,
+          boardModel: groupModelText,
           stepOrder: idx + 1,
           srcBoard: p.srcLabels,
           dstBoard: p.dstLabel,
@@ -1567,28 +1651,28 @@ export async function runSdrBoardReclaimAnalysis(
       note = `当前已有 ${idleBoards.length} 块 0 载波 0 光纤空板可直接利旧拔出`;
     } else if (missingPortDict) {
       verdict = '缺少光口数字典';
-      note = '算力理论上可收敛，但 sdr_equip_type 未配置该型号光口数，无法校验倒纤约束';
+      note = '算力理论上可收敛，但 sdr_equip_type 未配置部分型号光口数，无法校验倒纤约束';
     } else if (blockedByPorts) {
       verdict = '算力可合但光口不足';
-      note = `基带算力可收敛至 ${M - 1} 块板，但受同板倒纤光口上限(${totalOpticalPorts}口/板)限制无法拔板`;
+      note = `基带算力可收敛至 ${M - 1} 块板，但受同板倒纤光口上限(${portSpec})限制无法拔板`;
     } else if (M <= 1) {
       verdict = '单板无腾挪空间';
-      note = '同型号同能力仅 1 块在用基带板';
+      note = '同支持能力仅 1 块在用基带板';
     } else {
       note = '各板制式载波或超级小区整体约束下已无法进一步压缩板数';
     }
 
     const reclaimBoardParts = [
-      ...idleBoards.map((b) => `${b.slotLabel}(${b.boardId})[空板]`),
-      ...reclaimedActiveBoards.map((b) => `${b.slotLabel}(${b.boardId})`),
+      ...idleBoards.map((b) => `${formatBoardTag(b, isMixedModels)}[空板]`),
+      ...reclaimedActiveBoards.map((b) => formatBoardTag(b, isMixedModels)),
     ];
 
     summaryRows.push({
       _ne_id: neId,
       neId: first.meid,
       neName: first.neName,
-      boardModel: first.boardModel,
-      funcMode: first.funcMode || '—',
+      boardModel: groupModelText,
+      funcMode: groupFuncModeText,
       capSummary: first.capSummary,
       portSpec,
       totalBoards: boards.length,
@@ -1598,7 +1682,7 @@ export async function runSdrBoardReclaimAnalysis(
       minRetainedBoards: bestK,
       verdict,
       boardLoadDetail,
-      keptBoardsText: keptBoards.map((b) => `${b.slotLabel}(${b.boardId})`).join(', ') || '—',
+      keptBoardsText: keptBoards.map((b) => formatBoardTag(b, isMixedModels)).join(', ') || '—',
       reclaimBoardsText: reclaimBoardParts.join(', ') || '—',
       totalMigrationSteps,
       totalFiberMoves,
