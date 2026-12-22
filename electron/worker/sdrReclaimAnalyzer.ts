@@ -19,6 +19,7 @@ interface SdrBoardInfo {
   capSummary: string;
   hasCapEntry: boolean;
   capMatchModel: string | null;
+  supports800m: boolean;
   totalOpticalPorts: number | null;
   usedOpticalPorts: number;
 }
@@ -32,6 +33,8 @@ interface SdrCellInfo {
   bwM: number;
   bpKey: string;
   superCellId: string | null;
+  is800m: boolean;
+  isQcell: boolean;
   viaFs: boolean;
   viaCfs: boolean;
 }
@@ -60,6 +63,9 @@ interface MigrationBundle {
   totalBwM: number;
   opticalPortsNeeded: number;
   hasSuperCell: boolean;
+  has800m: boolean;
+  hasQcell: boolean;
+  hasNonQcell: boolean;
   viaFsOnly: boolean;
   viaCfs: boolean;
 }
@@ -68,11 +74,27 @@ interface BoardBinState {
   boardId: string;
   slotLabel: string;
   boardModel: string;
+  supports800m: boolean;
   totalOpticalPorts: number | null;
   usedByRat: Map<string, { carriers: number; bwM: number }>;
   usedOpticalPorts: number;
+  qcellBundleCount: number;
+  nonQcellBundleCount: number;
+  has800mBundleCount: number;
   assignedBundles: MigrationBundle[];
 }
+
+interface PackingConstraintFlags {
+  checkPorts: boolean;
+  check800m: boolean;
+  checkQcell: boolean;
+}
+
+const ALL_CONSTRAINTS: PackingConstraintFlags = {
+  checkPorts: true,
+  check800m: true,
+  checkQcell: true,
+};
 
 interface MoveCost {
   fiberMoves: number;
@@ -157,6 +179,10 @@ function toBool(v: unknown): boolean {
   return false;
 }
 
+function normIdStr(v: unknown): string {
+  return toStr(v).replace(/\.0+$/, '');
+}
+
 function fmtBw(bw: number): string {
   const rounded = Math.round(bw * 1000) / 1000;
   if (Number.isInteger(rounded)) return `${rounded}M`;
@@ -176,7 +202,7 @@ function canPlaceBundle(
   bin: BoardBinState,
   bundle: MigrationBundle,
   ratCaps: Map<string, RatCapLimit>,
-  checkPorts: boolean
+  constraints: PackingConstraintFlags = ALL_CONSTRAINTS
 ): boolean {
   // 1. Check per-RAT carrier count, total bandwidth, and max single carrier bandwidth
   for (const [rat, dem] of bundle.demandByRat.entries()) {
@@ -189,13 +215,33 @@ function canPlaceBundle(
     if (cap.maxPerBwM > 0 && dem.maxSingleBwM > cap.maxPerBwM + 0.001) return false;
   }
 
-  // 2. Check per-board optical port ceiling (each board in a same-capability group may have its own model port count!)
-  if (checkPorts && bundle.opticalPortsNeeded > 0) {
+  // 2. Check 800M support constraint: Band-5 FDD cells can ONLY reside on boards supporting 800M
+  if (constraints.check800m && bundle.has800m && !bin.supports800m) {
+    return false;
+  }
+
+  // 3. Check Qcell isolation constraint: Qcell (射频单元应用模式=3) CANNOT mix with non-Qcell cells on the same board
+  if (constraints.checkQcell) {
+    if (bundle.hasQcell && bin.nonQcellBundleCount > 0) return false;
+    if (bundle.hasNonQcell && bin.qcellBundleCount > 0) return false;
+  }
+
+  // 4. Check per-board optical port ceiling (each board in a same-capability group may have its own model port count!)
+  if (constraints.checkPorts && bundle.opticalPortsNeeded > 0) {
     if (bin.totalOpticalPorts === null) return false;
     if (bin.usedOpticalPorts + bundle.opticalPortsNeeded > bin.totalOpticalPorts) return false;
   }
 
   return true;
+}
+
+function binSymmetrySig(bin: BoardBinState): string {
+  return `${bin.supports800m ? 1 : 0}:${bin.qcellBundleCount > 0 ? 1 : 0}:${bin.nonQcellBundleCount > 0 ? 1 : 0}:${bin.totalOpticalPorts ?? 'null'}:${bin.usedOpticalPorts}|${Array.from(
+    bin.usedByRat.entries()
+  )
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
+    .join(',')}`;
 }
 
 function buildCanonicalCapKey(ratCaps: Map<string, RatCapLimit>): string {
@@ -254,6 +300,9 @@ function placeBundle(bin: BoardBinState, bundle: MigrationBundle): void {
     });
   }
   bin.usedOpticalPorts += bundle.opticalPortsNeeded;
+  if (bundle.hasQcell) bin.qcellBundleCount += 1;
+  if (bundle.hasNonQcell) bin.nonQcellBundleCount += 1;
+  if (bundle.has800m) bin.has800mBundleCount += 1;
   bin.assignedBundles.push(bundle);
 }
 
@@ -266,6 +315,9 @@ function unplaceBundle(bin: BoardBinState, bundle: MigrationBundle): void {
     }
   }
   bin.usedOpticalPorts -= bundle.opticalPortsNeeded;
+  if (bundle.hasQcell) bin.qcellBundleCount -= 1;
+  if (bundle.hasNonQcell) bin.nonQcellBundleCount -= 1;
+  if (bundle.has800m) bin.has800mBundleCount -= 1;
   bin.assignedBundles.pop();
 }
 
@@ -274,9 +326,13 @@ function cloneBins(bins: BoardBinState[]): BoardBinState[] {
     boardId: b.boardId,
     slotLabel: b.slotLabel,
     boardModel: b.boardModel,
+    supports800m: b.supports800m,
     totalOpticalPorts: b.totalOpticalPorts,
     usedByRat: new Map(Array.from(b.usedByRat.entries()).map(([k, v]) => [k, { ...v }])),
     usedOpticalPorts: b.usedOpticalPorts,
+    qcellBundleCount: b.qcellBundleCount,
+    nonQcellBundleCount: b.nonQcellBundleCount,
+    has800mBundleCount: b.has800mBundleCount,
     assignedBundles: [...b.assignedBundles],
   }));
 }
@@ -400,9 +456,13 @@ function makeEmptyBins(boards: SdrBoardInfo[]): BoardBinState[] {
     boardId: b.boardId,
     slotLabel: b.slotLabel,
     boardModel: b.boardModel,
+    supports800m: b.supports800m,
     totalOpticalPorts: b.totalOpticalPorts,
     usedByRat: new Map(),
     usedOpticalPorts: 0,
+    qcellBundleCount: 0,
+    nonQcellBundleCount: 0,
+    has800mBundleCount: 0,
     assignedBundles: [],
   }));
 }
@@ -491,6 +551,11 @@ function generateCandidateSubsets(
       (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) ||
       (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
       a.slotNum - b.slotNum,
+    (a, b) =>
+      (b.supports800m ? 1 : 0) - (a.supports800m ? 1 : 0) ||
+      (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) ||
+      (fiberW.get(b.boardId) ?? 0) - (fiberW.get(a.boardId) ?? 0) ||
+      a.slotNum - b.slotNum,
   ];
 
   const seeds: SdrBoardInfo[][] = [];
@@ -524,11 +589,13 @@ function solvePacking(
   initialBins: BoardBinState[],
   bundlesToPlace: MigrationBundle[],
   ratCaps: Map<string, RatCapLimit>,
-  checkPorts: boolean,
+  constraints: PackingConstraintFlags,
   keptIds?: Set<string>
 ): BoardBinState[] | null {
   const sorted = [...bundlesToPlace].sort(
     (a, b) =>
+      (b.has800m ? 1 : 0) - (a.has800m ? 1 : 0) ||
+      (b.hasQcell ? 1 : 0) - (a.hasQcell ? 1 : 0) ||
       b.opticalPortsNeeded - a.opticalPortsNeeded ||
       b.totalCarriers - a.totalCarriers ||
       b.totalBwM - a.totalBwM
@@ -542,15 +609,22 @@ function solvePacking(
     let bestBin: BoardBinState | null = null;
     let bestScore = Infinity;
     for (const bin of ffdBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, checkPorts)) continue;
+      if (!canPlaceBundle(bin, bundle, ratCaps, constraints)) continue;
       const d = keptIds ? bundleMoveDelta(bundle, bin.boardId, keptIds) : null;
-      // Prefer: (1) minimum fiber/cell delta (for multi-board bundles), (2) consolidating same-source moves onto same dst board, (3) tightest fit
+      // Prefer: (1) minimum fiber/cell delta, (2) consolidating same-source moves onto same dst board,
+      // (3) preserving 800M-capable boards for 800M cells & grouping Qcell together, (4) tightest fit
       let newPairPenalty = 0;
       for (const src of bundle.sourceBoards) {
         if (src !== bin.boardId && !ffdSrcToDst.get(src)?.has(bin.boardId)) {
           newPairPenalty += 1;
         }
       }
+      const save800mPenalty = !bundle.has800m && bin.supports800m ? 25 : 0;
+      const qcellAffinityBonus =
+        (bundle.hasQcell && bin.qcellBundleCount > 0) ||
+        (bundle.hasNonQcell && bin.nonQcellBundleCount > 0)
+          ? -30
+          : 0;
       const remPorts =
         bin.totalOpticalPorts !== null
           ? bin.totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
@@ -558,6 +632,8 @@ function solvePacking(
       const score =
         (d ? d.fiberMoves * 100000 + d.movedCells * 1000 : 0) +
         newPairPenalty * 500 +
+        save800mPenalty +
+        qcellAffinityBonus +
         remPorts * 10 -
         bin.usedOpticalPorts;
       if (score < bestScore) {
@@ -604,11 +680,8 @@ function solvePacking(
       : bins;
 
     for (const bin of orderedBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, checkPorts)) continue;
-      const sig = `${bin.totalOpticalPorts ?? 'null'}:${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
-        .sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
-        .join(',')}`;
+      if (!canPlaceBundle(bin, bundle, ratCaps, constraints)) continue;
+      const sig = binSymmetrySig(bin);
       if (seenBinSig.has(sig)) continue;
       seenBinSig.add(sig);
 
@@ -634,9 +707,11 @@ function solveMinCostRebalanceForSubset(
 ): ReclaimSolution | null {
   const keptIds = new Set(keptBoards.map((b) => b.boardId));
 
-  // Largest bundles first for fast feasibility pruning, with stay-put home board tried FIRST per bundle
+  // Most-constrained & largest bundles first for fast feasibility pruning, with stay-put home board tried FIRST per bundle
   const sorted = [...bundles].sort(
     (a, b) =>
+      (b.has800m ? 1 : 0) - (a.has800m ? 1 : 0) ||
+      (b.hasQcell ? 1 : 0) - (a.hasQcell ? 1 : 0) ||
       b.opticalPortsNeeded - a.opticalPortsNeeded ||
       b.totalCarriers - a.totalCarriers ||
       b.totalBwM - a.totalBwM
@@ -652,17 +727,19 @@ function solveMinCostRebalanceForSubset(
     let chosen: BoardBinState | null = null;
     let chosenScore = Infinity;
     for (const bin of heurBins) {
-      if (!canPlaceBundle(bin, bundle, ratCaps, true)) continue;
+      if (!canPlaceBundle(bin, bundle, ratCaps, ALL_CONSTRAINTS)) continue;
       const d = bundleMoveDelta(bundle, bin.boardId, keptIds);
       const remPorts =
         bin.totalOpticalPorts !== null
           ? bin.totalOpticalPorts - (bin.usedOpticalPorts + bundle.opticalPortsNeeded)
           : 0;
+      const save800mPenalty = !bundle.has800m && bin.supports800m ? 25 : 0;
       const score =
         d.fiberMoves * 1000000 +
         d.stepCount * 100000 +
         d.movedCells * 10000 +
         d.rebalanceSteps * 1000 +
+        save800mPenalty +
         remPorts * 10 -
         bin.usedOpticalPorts;
       if (score < chosenScore) {
@@ -768,7 +845,7 @@ function solveMinCostRebalanceForSubset(
 
     // Order candidate bins by incremental move cost (stay-put home board ALWAYS tried first!)
     const candidates = bins
-      .filter((bin) => canPlaceBundle(bin, bundle, ratCaps, true))
+      .filter((bin) => canPlaceBundle(bin, bundle, ratCaps, ALL_CONSTRAINTS))
       .map((bin) => ({ bin, delta: bundleMoveDelta(bundle, bin.boardId, keptIds) }))
       .sort(
         (a, b) =>
@@ -778,7 +855,7 @@ function solveMinCostRebalanceForSubset(
           a.delta.rebalanceSteps - b.delta.rebalanceSteps
       );
 
-    // Symmetry breaking ONLY among non-home bins that have 0 future home bundles AND identical optical port ceiling
+    // Symmetry breaking ONLY among non-home bins that have 0 future home bundles AND identical (800M, Qcell, port, RAT) state
     const seenNeutralSig = new Set<string>();
 
     for (const { bin, delta } of candidates) {
@@ -791,10 +868,7 @@ function solveMinCostRebalanceForSubset(
       const isNeutral =
         !bundle.sourceBoards.has(bin.boardId) && (remainingHomeCount.get(bin.boardId) ?? 0) === 0;
       if (isNeutral) {
-        const sig = `${bin.totalOpticalPorts ?? 'null'}:${bin.usedOpticalPorts}|${Array.from(bin.usedByRat.entries())
-          .sort((a, b) => a[0].localeCompare(b[0]))
-          .map(([k, v]) => `${k}:${v.carriers}:${v.bwM}`)
-          .join(',')}`;
+        const sig = binSymmetrySig(bin);
         if (seenNeutralSig.has(sig)) continue;
         seenNeutralSig.add(sig);
       }
@@ -829,10 +903,13 @@ function relabelBinsToOptimalBoards(
   const M = activeBoards.length;
   const INFEASIBLE = 1e13;
 
-  // Build cost matrix C[i][j] = cost of assigning abstractBin i to physical board j (enforcing per-board optical port ceiling!)
+  // Build cost matrix C[i][j] = cost of assigning abstractBin i to physical board j (enforcing per-board optical port ceiling & 800M support!)
   const costMatrix: number[][] = Array.from({ length: k }, (_, i) => {
     const bin = abstractBins[i];
     return activeBoards.map((board) => {
+      if (bin.has800mBundleCount > 0 && !board.supports800m) {
+        return INFEASIBLE;
+      }
       if (
         bin.usedOpticalPorts > 0 &&
         (board.totalOpticalPorts === null || board.totalOpticalPorts < bin.usedOpticalPorts)
@@ -912,6 +989,9 @@ function relabelBinsToOptimalBoards(
   const relabeledBins: BoardBinState[] = [];
   for (let i = 0; i < k; i++) {
     const board = activeBoards[assignedBoardIdx[i]];
+    if (abstractBins[i].has800mBundleCount > 0 && !board.supports800m) {
+      return null;
+    }
     if (
       abstractBins[i].usedOpticalPorts > 0 &&
       (board.totalOpticalPorts === null || board.totalOpticalPorts < abstractBins[i].usedOpticalPorts)
@@ -923,11 +1003,15 @@ function relabelBinsToOptimalBoards(
       boardId: board.boardId,
       slotLabel: board.slotLabel,
       boardModel: board.boardModel,
+      supports800m: board.supports800m,
       totalOpticalPorts: board.totalOpticalPorts,
       usedByRat: new Map(
         Array.from(abstractBins[i].usedByRat.entries()).map(([rk, rv]) => [rk, { ...rv }])
       ),
       usedOpticalPorts: abstractBins[i].usedOpticalPorts,
+      qcellBundleCount: abstractBins[i].qcellBundleCount,
+      nonQcellBundleCount: abstractBins[i].nonQcellBundleCount,
+      has800mBundleCount: abstractBins[i].has800mBundleCount,
       assignedBundles: [...abstractBins[i].assignedBundles],
     });
   }
@@ -975,7 +1059,7 @@ function findOptimalKBoardSolution(
         const onlySrc = Array.from(bundle.sourceBoards)[0];
         if (keptIds.has(onlySrc)) {
           const targetBin = fixedBinById.get(onlySrc)!;
-          if (!canPlaceBundle(targetBin, bundle, ratCaps, true)) {
+          if (!canPlaceBundle(targetBin, bundle, ratCaps, ALL_CONSTRAINTS)) {
             fixedValid = false;
             break;
           }
@@ -991,7 +1075,7 @@ function findOptimalKBoardSolution(
       fixedBins,
       movableBundles,
       ratCaps,
-      true,
+      ALL_CONSTRAINTS,
       keptIds
     );
     if (solBins) {
@@ -1021,16 +1105,22 @@ function findOptimalKBoardSolution(
     }
   }
 
-  // Stage C: Large-N fallback -> abstract FFD packing on highest-port boards + exact Hungarian physical board matching
+  // Stage C: Large-N fallback -> abstract FFD packing on highest-port / 800M-capable boards + exact Hungarian physical board matching
   if (!bestSol) {
+    const need800m = bundles.some((b) => b.has800m);
     const topPortBoards = [...activeBoards]
-      .sort((a, b) => (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) || a.slotNum - b.slotNum)
+      .sort(
+        (a, b) =>
+          (need800m ? (b.supports800m ? 1 : 0) - (a.supports800m ? 1 : 0) : 0) ||
+          (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) ||
+          a.slotNum - b.slotNum
+      )
       .slice(0, k);
     const abstractBins = solvePacking(
       makeEmptyBins(topPortBoards),
       bundles,
       ratCaps,
-      true
+      ALL_CONSTRAINTS
     );
     if (abstractBins) {
       bestSol = relabelBinsToOptimalBoards(abstractBins, activeBoards);
@@ -1130,6 +1220,7 @@ export async function runSdrBoardReclaimAnalysis(
       COALESCE(NULLIF(b.cap_summary_label, ''), '未配置能力') AS cap_summary,
       b.has_cap_entry,
       b.cap_match_model,
+      COALESCE(b.supports_800m, TRUE) AS supports_800m,
       b.total_optical_ports,
       b.used_optical_ports
     FROM stg_board_cap b
@@ -1152,6 +1243,7 @@ export async function runSdrBoardReclaimAnalysis(
     capSummary: toStr(r.cap_summary),
     hasCapEntry: toBool(r.has_cap_entry),
     capMatchModel: r.cap_match_model === null || r.cap_match_model === undefined ? null : toStr(r.cap_match_model),
+    supports800m: toBool(r.supports_800m),
     totalOpticalPorts: toNullableInt(r.total_optical_ports),
     usedOpticalPorts: toNum(r.used_optical_ports, 0),
   }));
@@ -1192,6 +1284,8 @@ export async function runSdrBoardReclaimAnalysis(
       c.bw_m,
       c.bp_key,
       c.super_cell_id,
+      c.freq_band,
+      c.rf_app_mode,
       COALESCE(cr.via_fs, FALSE) AS via_fs,
       COALESCE(cr.via_cfs, FALSE) AS via_cfs
     FROM cdm_cell c
@@ -1200,15 +1294,22 @@ export async function runSdrBoardReclaimAnalysis(
   `);
   const cellsByNe = new Map<string, SdrCellInfo[]>();
   for (const r of cellReader.getRowObjectsJson() as Record<string, unknown>[]) {
+    const techGroup = toStr(r.tech_group);
+    const freqBandNorm = normIdStr(r.freq_band);
+    const rfAppMode = toStr(r.rf_app_mode);
     const item: SdrCellInfo = {
       neId: toStr(r.ne_id),
       cellUid: toStr(r.cell_uid),
       cellName: toStr(r.cell_name),
       tech: toStr(r.tech),
-      techGroup: toStr(r.tech_group),
+      techGroup,
       bwM: toNum(r.bw_m, 0),
       bpKey: toStr(r.bp_key),
       superCellId: toStr(r.super_cell_id) || null,
+      // EUtranCellFDD.频段指示 = 5 -> 800M 小区
+      is800m: techGroup === 'FDL' && freqBandNorm === '5',
+      // EUtranCellFDD 引用 ECellEquipmentFunction.射频单元应用模式 = 3 ('射频合并') -> Qcell 小区
+      isQcell: techGroup === 'FDL' && (rfAppMode === '射频合并' || normIdStr(rfAppMode) === '3'),
       viaFs: toBool(r.via_fs),
       viaCfs: toBool(r.via_cfs),
     };
@@ -1326,14 +1427,20 @@ export async function runSdrBoardReclaimAnalysis(
       cellsByBoard.set(c.bpKey, list);
     }
 
+    const hasAnyNo800m = boards.some((b) => !b.supports800m);
     const boardLoadDetail = boards
       .map((b) => {
         const bCells = cellsByBoard.get(b.boardId) ?? [];
         const bTrunks = trunksByNeBoard.get(`${neId}||${b.boardId}`) ?? [];
         const portTxt =
           b.totalOpticalPorts !== null ? `${bTrunks.length}/${b.totalOpticalPorts}口` : `${bTrunks.length}口`;
+        const tags: string[] = [];
+        if (hasAnyNo800m && !b.supports800m) tags.push('不支持800M');
+        if (bCells.some((c) => c.isQcell)) tags.push('Qcell');
+        if (bCells.some((c) => c.is800m)) tags.push('含800M');
+        const tagStr = tags.length > 0 ? `,${tags.join('/')}` : '';
         const prefix = isMixedModels ? `${b.slotLabel}[${b.boardModel}]` : b.slotLabel;
-        return `${prefix}(${bCells.length}载,${portTxt})`;
+        return `${prefix}(${bCells.length}载,${portTxt}${tagStr})`;
       })
       .join(' | ');
 
@@ -1453,6 +1560,9 @@ export async function runSdrBoardReclaimAnalysis(
         totalBwM,
         opticalPortsNeeded: bTrunks.length,
         hasSuperCell: bCells.some((c) => Boolean(c.superCellId)),
+        has800m: bCells.some((c) => c.is800m),
+        hasQcell: bCells.some((c) => c.isQcell),
+        hasNonQcell: bCells.some((c) => !c.isQcell),
         viaFsOnly: bCells.length > 0 && bTrunks.length === 0 && bCells.every((c) => c.viaFs),
         viaCfs: bCells.some((c) => c.viaCfs),
       });
@@ -1484,21 +1594,57 @@ export async function runSdrBoardReclaimAnalysis(
       }
     }
 
-    // Diagnostic check if no active board could be reclaimed: is capacity sufficient but blocked by optical ports?
+    // Diagnostic check if no active board could be reclaimed: pinpoint blocking constraint (ports / 800M / Qcell)
     let blockedByPorts = false;
     let missingPortDict = false;
+    let blockedBy800m = false;
+    let blockedByQcell = false;
+    let blockedByCombined = false;
     if (M >= 2 && bestK === M) {
-      const capOnlySol = solvePacking(
-        makeEmptyBins(orderedActive.slice(0, M - 1)),
-        bundles,
-        ratCaps,
-        false
-      );
-      if (capOnlySol) {
+      const diagBoards = [...orderedActive]
+        .sort(
+          (a, b) =>
+            (b.supports800m ? 1 : 0) - (a.supports800m ? 1 : 0) ||
+            (b.totalOpticalPorts ?? -1) - (a.totalOpticalPorts ?? -1) ||
+            a.slotNum - b.slotNum
+        )
+        .slice(0, M - 1);
+
+      const noPortSol = solvePacking(makeEmptyBins(diagBoards), bundles, ratCaps, {
+        checkPorts: false,
+        check800m: true,
+        checkQcell: true,
+      });
+      if (noPortSol) {
         if (orderedActive.some((b) => b.totalOpticalPorts === null)) {
           missingPortDict = true;
         } else {
           blockedByPorts = true;
+        }
+      } else {
+        const no800mSol = solvePacking(makeEmptyBins(diagBoards), bundles, ratCaps, {
+          checkPorts: true,
+          check800m: false,
+          checkQcell: true,
+        });
+        if (no800mSol) {
+          blockedBy800m = true;
+        } else {
+          const noQcellSol = solvePacking(makeEmptyBins(diagBoards), bundles, ratCaps, {
+            checkPorts: true,
+            check800m: true,
+            checkQcell: false,
+          });
+          if (noQcellSol) {
+            blockedByQcell = true;
+          } else {
+            const capOnlySol = solvePacking(makeEmptyBins(diagBoards), bundles, ratCaps, {
+              checkPorts: false,
+              check800m: false,
+              checkQcell: false,
+            });
+            if (capOnlySol) blockedByCombined = true;
+          }
         }
       }
     }
@@ -1567,6 +1713,13 @@ export async function runSdrBoardReclaimAnalysis(
           else if (bundle.hasSuperCell) bundleType = '超级小区(整组迁移)';
           else if (bundle.viaFsOnly) bundleType = '经FS小区(免倒纤)';
           else if (bundle.viaCfs) bundleType = '经CFS桥接小区';
+
+          const attrTags: string[] = [];
+          if (bundle.hasQcell) attrTags.push('Qcell');
+          if (bundle.has800m) attrTags.push('800M');
+          if (attrTags.length > 0 && bundle.cells.length > 0) {
+            bundleType = `${bundleType}[${attrTags.join('/')}]`;
+          }
 
           let moveMode = '倒纤+改基带引用';
           if (bundle.cells.length === 0) {
@@ -1655,6 +1808,15 @@ export async function runSdrBoardReclaimAnalysis(
     } else if (blockedByPorts) {
       verdict = '算力可合但光口不足';
       note = `基带算力可收敛至 ${M - 1} 块板，但受同板倒纤光口上限(${portSpec})限制无法拔板`;
+    } else if (blockedBy800m) {
+      verdict = '受800M支持限制无法退板';
+      note = `基带算力与光口可收敛至 ${M - 1} 块板，但 800M(频段5)小区仅能迁至支持800M的板件`;
+    } else if (blockedByQcell) {
+      verdict = '受Qcell不混配限制无法退板';
+      note = `基带算力与光口可收敛至 ${M - 1} 块板，但 Qcell(应用模式=3)小区不能与非Qcell小区混配在同一单板`;
+    } else if (blockedByCombined) {
+      verdict = '受光口/800M/Qcell综合约束无法退板';
+      note = `基带算力可收敛至 ${M - 1} 块板，但受光口上限、800M支持或Qcell隔离联合约束限制无法拔板`;
     } else if (M <= 1) {
       verdict = '单板无腾挪空间';
       note = '同支持能力仅 1 块在用基带板';

@@ -558,6 +558,7 @@ SELECT
   u.cap_m,
   u.has_cap_entry,
   u.cap_match_model,
+  u.supports_800m,
   pu.total_optical_ports,
   COALESCE(pu.used_optical_ports, 0) AS used_optical_ports,
   pu.free_optical_ports,

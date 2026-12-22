@@ -99,6 +99,7 @@ SELECT
   TRIM(COALESCE("设备名称", '')) AS model_name,
   TRIM("设备功能模式") AS func_mode,
   TRIM("支持能力") AS cap_spec_raw,
+  TRUE AS supports_800m,
   _source_file,
   _row_num
 FROM raw_itbbu_capacity
@@ -111,6 +112,11 @@ SELECT
   TRIM(COALESCE("单板产品信息_产品名称", '')) AS model_name,
   TRIM("单板功能模式") AS func_mode,
   TRIM("支持能力") AS cap_spec_raw,
+  CASE
+    WHEN UPPER(TRIM(COALESCE("是否支持800M", ''))) IN ('否', 'N', 'NO', 'FALSE', '0', '不支持')
+      THEN FALSE
+    ELSE TRUE
+  END AS supports_800m,
   _source_file,
   _row_num
 FROM raw_sdr_capacity

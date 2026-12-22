@@ -177,6 +177,7 @@ enriched AS (
       WHEN ct_wild.func_mode IS NOT NULL THEN ''
       ELSE NULL
     END AS cap_match_model,
+    COALESCE(cr_exact.supports_800m, cr_wild.supports_800m, TRUE) AS supports_800m,
     EXISTS (SELECT 1 FROM stg_sdr_used_as_bp ub WHERE ub.ne_id = d.ne_id AND ub.board_id = d.hw_id) AS in_bp_pool,
     EXISTS (SELECT 1 FROM cdm_sdr_fiber f WHERE f.ne_id = d.ne_id AND f.source_node = d.hw_id) AS has_downlink_fiber,
     -- FS 通过机框背板与所有基带板互联，无需上联光纤，视作有上联连接以避免误报孤立硬件

@@ -27,7 +27,7 @@ sources:
   - table: raw_sdr_capacity
     sheet: sdr_capacity
     optional: true
-    fallback_cols: [单板产品信息_产品名称, 单板功能模式, 支持能力]
+    fallback_cols: [单板产品信息_产品名称, 单板功能模式, 支持能力, 是否支持800M]
 
   # ==========================================================================
   # ITBBU 原生 MO 数据表（全部按 (platform=ITBBU, MOC路径) 精确路由）

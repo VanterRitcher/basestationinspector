@@ -47,6 +47,10 @@ async function run(): Promise<void> {
         ['30', '5010', '场景10_目标板集中合并迁入', 'SDR'],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR'],
         ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR'],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR'],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR'],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR'],
       ],
       SubRack: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '子架类型', '子架描述信息'],
@@ -63,6 +67,10 @@ async function run(): Promise<void> {
         ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
       ],
       SdrDeviceGroup: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式'],
@@ -179,6 +187,34 @@ async function run(): Promise<void> {
         ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5013: Slot 6 = BPN_NO800 (是否支持800M=否, 2x Band-3 cells), Slot 7 = BPN0 (是否支持800M=是, 1x Band-5 800M cell)
+        //   -> 800M cell CANNOT move to Slot 6; must keep Slot 7 (BPN0) & migrate Slot 6's 2 Band-3 cells onto Slot 7!
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN_NO800', 'M_FDL3_NO800'],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5014: 2x BPN_NO800 (是否支持800M=否), Slot 6 has 1x Band-5 (800M), Slot 7 has 1x Band-3 -> blocked strictly by 800M support!
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN_NO800', 'M_FDL3_NO800'],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN_NO800', 'M_FDL3_NO800'],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5015: 2x BPN0, Slot 6 has 1x Qcell (射频单元应用模式=3), Slot 7 has 1x Normal (0) -> blocked strictly by Qcell non-mixing!
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5016: 3x BPN0: Slot 2=1 Qcell(3), Slot 3=1 Qcell(3), Slot 4=1 Normal(0) -> cannot pack to 1 board, MUST pack to 2 boards (merging Qcell+Qcell)!
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
       ],
       FiberCable: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '拓扑结构中的上级光口', '拓扑结构中的下级光口'],
@@ -250,6 +286,20 @@ async function run(): Promise<void> {
         ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5012', '场景12', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5013
+        ['30', '5013', '场景13', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5013', '场景13', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=2', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5013', '场景13', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5014
+        ['30', '5014', '场景14', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5014', '场景14', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5015
+        ['30', '5015', '场景15', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5015', '场景15', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5016
+        ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
       ],
       ECellEquipmentFunction: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '射频单元应用模式', '使用的RRU', '关联的基带设备'],
@@ -319,6 +369,20 @@ async function run(): Promise<void> {
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5013
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=2'],
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5014
+        ['30', '5014', 'SDR', 'ENBFunctionFDD=14,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5014', 'SDR', 'ENBFunctionFDD=14,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5015 (ECell=1 has 射频单元应用模式=3 -> Qcell; ECell=2 has 0 -> Normal)
+        ['30', '5015', 'SDR', 'ENBFunctionFDD=15,ECellEquipmentFunction=1', '1', '3', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5015', 'SDR', 'ENBFunctionFDD=15,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5016 (Slot 2 & Slot 3 are Qcell=3; Slot 4 is Normal=0)
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=1', '1', '3', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=2', '2', '3', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
       ],
       EUtranCellFDD: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '用户标识', '小区标识', '基带资源配置', '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)', '频段指示', '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)'],
@@ -375,6 +439,20 @@ async function run(): Promise<void> {
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=1', '1', 'S12-Cell1', '1', 'ENBFunctionFDD=12,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=2', '2', 'S12-Cell2', '2', 'ENBFunctionFDD=12,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
         ['30', '5012', 'SDR', 'ENBFunctionFDD=12,EUtranCellFDD=3', '3', 'S12-Cell3', '3', 'ENBFunctionFDD=12,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        // NE 5013 (Cell1/Cell2 Band 3 on Slot 6 NO800; Cell3 Band 5 800M on Slot 7 BPN0)
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,EUtranCellFDD=1', '1', 'S13-B3-1', '1', 'ENBFunctionFDD=13,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,EUtranCellFDD=2', '2', 'S13-B3-2', '2', 'ENBFunctionFDD=13,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5013', 'SDR', 'ENBFunctionFDD=13,EUtranCellFDD=3', '3', 'S13-800M-3', '3', 'ENBFunctionFDD=13,ECellEquipmentFunction=3', '825', '870', '5', '5', '5'],
+        // NE 5014 (Cell1 Band 5 800M on Slot 6 NO800; Cell2 Band 3 on Slot 7 NO800)
+        ['30', '5014', 'SDR', 'ENBFunctionFDD=14,EUtranCellFDD=1', '1', 'S14-800M-1', '1', 'ENBFunctionFDD=14,ECellEquipmentFunction=1', '825', '870', '5', '5', '5'],
+        ['30', '5014', 'SDR', 'ENBFunctionFDD=14,EUtranCellFDD=2', '2', 'S14-B3-2', '2', 'ENBFunctionFDD=14,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        // NE 5015 (Cell1 Qcell on Slot 6; Cell2 Normal on Slot 7)
+        ['30', '5015', 'SDR', 'ENBFunctionFDD=15,EUtranCellFDD=1', '1', 'S15-Qcell1', '1', 'ENBFunctionFDD=15,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5015', 'SDR', 'ENBFunctionFDD=15,EUtranCellFDD=2', '2', 'S15-Normal2', '2', 'ENBFunctionFDD=15,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        // NE 5016 (Cell1 Qcell Slot 2, Cell2 Qcell Slot 3, Cell3 Normal Slot 4)
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=1', '1', 'S16-Qcell1', '1', 'ENBFunctionFDD=16,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=2', '2', 'S16-Qcell2', '2', 'ENBFunctionFDD=16,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=3', '3', 'S16-Normal3', '3', 'ENBFunctionFDD=16,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
       ],
     });
 
@@ -384,17 +462,19 @@ async function run(): Promise<void> {
         ['单板产品信息_产品名称', '设备类型', '光口数'],
         ['BPN0', '基带板', 6],
         ['BPN_2PORT', '基带板', 2],
+        ['BPN_NO800', '基带板', 6],
         ['CFS', 'CFS', 12],
         ['FS', 'FS', 6],
         ['RRU8862', 'RRU', 2],
         ['BS8912', '一体化设备', 0],
       ],
       sdr_capacity: [
-        ['单板功能模式', '支持能力'],
-        ['M_FDL3', 'FDL_3_20;NB_3_0.18'],
-        ['M_ALT_FDL3', 'NB_3_0.18;FDL_3_20'],
-        ['M_FDL4', 'FDL_4_20;NB_3_0.18'],
-        ['M_FDL5', 'FDL_5_20;NB_3_0.18'],
+        ['单板产品信息_产品名称', '单板功能模式', '支持能力', '是否支持800M'],
+        ['', 'M_FDL3', 'FDL_3_20;NB_3_0.18', '是'],
+        ['', 'M_ALT_FDL3', 'NB_3_0.18;FDL_3_20', '是'],
+        ['BPN_NO800', 'M_FDL3_NO800', 'FDL_3_20;NB_3_0.18', '否'],
+        ['', 'M_FDL4', 'FDL_4_20;NB_3_0.18', '是'],
+        ['', 'M_FDL5', 'FDL_5_20;NB_3_0.18', '是'],
       ],
     });
 
@@ -530,8 +610,39 @@ async function run(): Promise<void> {
     assert.ok(String(c12['建议保留板']).includes('R1_S7,BPN0'), 'Must retain 6-port BPN0');
     assert.ok(String(c12['建议拔出退旧板']).includes('R1_S6,BPN_2PORT'), 'Must reclaim 2-port BPN_2PORT');
 
+    // Case 13: 800M cell (Band 5) CANNOT move to board with 是否支持800M=否 -> must keep Slot 7 (BPN0) & reclaim Slot 6 (BPN_NO800)!
+    const c13 = byNe('5013');
+    assert.ok(c13);
+    assert.equal(Number(c13['腾挪新增可退板数']), 1);
+    assert.equal(Number(c13['需倒纤总根数']), 2, 'Must move 2 Band-3 cells from NO800 Slot 6 onto 800M-capable Slot 7');
+    assert.ok(String(c13['建议保留板']).includes('R1_S7,BPN0'), 'Must retain 800M-capable BPN0');
+    assert.ok(String(c13['建议拔出退旧板']).includes('R1_S6,BPN_NO800'), 'Must reclaim non-800M board');
+
+    // Case 14: No 800M-capable board available -> blocked strictly by 800M support!
+    const c14 = byNe('5014');
+    assert.ok(c14);
+    assert.equal(Number(c14['腾挪新增可退板数']), 0);
+    assert.equal(String(c14['核查结论']), '受800M支持限制无法退板');
+
+    // Case 15: Qcell (射频单元应用模式=3) CANNOT co-exist with non-Qcell on the same board!
+    const c15 = byNe('5015');
+    assert.ok(c15);
+    assert.equal(Number(c15['腾挪新增可退板数']), 0);
+    assert.equal(String(c15['核查结论']), '受Qcell不混配限制无法退板');
+
+    // Case 16: Qcell + Qcell CAN merge onto 1 board while keeping non-Qcell isolated (3 boards -> 2 boards)!
+    const c16 = byNe('5016');
+    assert.ok(c16);
+    assert.equal(Number(c16['最少保留板数']), 2, 'Cannot merge Qcell with non-Qcell (K must be 2, not 1)');
+    assert.equal(Number(c16['腾挪新增可退板数']), 1, 'Two Qcell boards must merge to reclaim 1 board');
+    assert.equal(Number(c16['需倒纤总根数']), 1);
+    const p16 = planRes.rows.filter((r) => String(r['网元ID']) === '5016');
+    assert.equal(p16.length, 1);
+    assert.ok(String(p16[0]['迁移单元类型']).includes('Qcell'), 'Moved bundle must be a Qcell bundle');
+    assert.ok(String(c16['建议保留板']).includes('R1_S4'), 'Non-Qcell board Slot 4 must remain isolated & kept');
+
     console.log(
-      '  ✓ All 12 SDR reclaim + cross-model same-capability + min-step optimizer + CFS/FS + supercell atomic packing cases verified!'
+      '  ✓ All 16 SDR reclaim + 800M + Qcell isolation + cross-model same-capability + min-step optimizer cases verified!'
     );
     console.log('\nALL SDR RECLAIM & CFS/FS TESTS PASSED ✓');
   } finally {

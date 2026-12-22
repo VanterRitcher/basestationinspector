@@ -141,6 +141,7 @@ enriched AS (
       WHEN ct_wild.func_mode IS NOT NULL THEN ''
       ELSE NULL
     END AS cap_match_model,
+    COALESCE(cr_exact.supports_800m, cr_wild.supports_800m, TRUE) AS supports_800m,
     EXISTS (SELECT 1 FROM cdm_itbbu_bp_map bm WHERE bm.ne_id = r.ne_id AND bm.board_id = r.hw_id) AS in_bp_pool,
     EXISTS (SELECT 1 FROM cdm_itbbu_fiber f WHERE f.ne_id = r.ne_id AND f.source_node = r.hw_id) AS has_downlink_fiber,
     EXISTS (SELECT 1 FROM cdm_itbbu_fiber f WHERE f.ne_id = r.ne_id AND f.target_node = r.hw_id) AS has_uplink_fiber

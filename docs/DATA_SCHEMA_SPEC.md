@@ -102,6 +102,7 @@
 | `单板产品信息_产品名称` | 是 | `VARCHAR` | 与 `SdrDeviceGroup` 归一化后的型号联合匹配 | SDR 单板型号，如 `BPN0`、`BPL1`、`BPL1A`（兼容旧 2 列表时为空则作通配兜底） |
 | `单板功能模式` | 是 | `VARCHAR` | 与 `SdrDeviceGroup.单板功能模式` 联合匹配 | SDR 单板功能模式编码 |
 | `支持能力` | 是 | `VARCHAR` | — | `载波制式_载波数_载波带宽`，`;` 分隔，如 `FDL_3_20;NB_3_0.18` |
+| `是否支持800M` | 否 | `VARCHAR` | SDR 退旧核查约束 | `是` = 支持 800M 小区（Band 5），`否` = 不支持 800M 小区（缺省/空值按 `是` 兼容） |
 
 ---
 
@@ -687,7 +688,7 @@
 | `子网` / `网元ID` / `网元类型` | 是 | `VARCHAR` | `ManagedElement` | 网元定位信息 |
 | `LDN` | 是 | `VARCHAR` | 被 `EUtranCellFDD.基带资源配置` 索引 | `ENBFunctionFDD=885881,ECellEquipmentFunction=7` |
 | `对象标识` | 是 | `VARCHAR` | — | 如 `7` |
-| `射频单元应用模式` | 否 | `VARCHAR` | 通用枚举 | `0=普通模式`、`3=射频合并`（多 RRU 组合为同一扇区） |
+| `射频单元应用模式` | 否 | `VARCHAR` | 通用枚举 | `0=普通模式`、`3=射频合并`（**值为 `3` 表示 Qcell 小区，SDR 退旧时禁止与非 Qcell 小区混配在同一单板**） |
 | `使用的RRU` | 是 | `VARCHAR` | 按 `;` 拆分，提取 `(Rack, Slot)` → `SdrDeviceGroup` | 如 `Equipment=1,Rack=100,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1;...` |
 | `关联的基带设备` | 是 | `VARCHAR` | 提取 `(Rack, Slot)` → `SdrDeviceGroup`（忽略 `BpDevice` 编号） | 如 `Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1` |
 
@@ -710,7 +711,7 @@
 | `基带资源配置` | 是 | `VARCHAR` | 按 `;` 拆分 → `ECellEquipmentFunction.LDN` | 引用多条（`;` 分隔）即构成 **FDD-LTE 超级小区（不区分主辅载波）** |
 | `上行链路的中心载频(MHz)` | 否 | `DOUBLE` | — | 上行中心频点（单位 M） |
 | `下行链路的中心载频(MHz)` | 否 | `DOUBLE` | — | 下行中心频点（单位 M） |
-| `频段指示` | 否 | `VARCHAR` | — | 频段号 |
+| `频段指示` | 否 | `VARCHAR` | — | 频段号（**值为 `5` 表示 800M 小区，SDR 退旧时仅可迁移至 `是否支持800M = 是` 的单板**） |
 | `小区下行系统频域带宽(MHz)` | 是 | `VARCHAR` | 带宽编码映射 | `2:5M`、`3:10M`、`4:15M`、`5:20M` |
 | `小区上行系统频域带宽(MHz)` | 否 | `VARCHAR` | 带宽编码映射 | `2:5M`、`3:10M`、`4:15M`、`5:20M` |
 
@@ -748,7 +749,7 @@
 | `子网` / `网元ID` / `网元类型` | 是 | `VARCHAR` | `ManagedElement` | 网元定位信息 |
 | `LDN` | 是 | `VARCHAR` | 截断末段 `parent_ldn` → `EUtranCellNBIoT.LDN` | `ENBFunctionNBIoT=123456,EUtranCellNBIoT=4,CarrierNB=0` |
 | `基带资源配置` | 是 | `VARCHAR` | `ECellEquipmentFunctionNB(SDR).LDN` | 如 `ENBFunctionNBIoT=123456,ECellEquipmentFunctionNB=5` |
-| `频段指示` | 否 | `VARCHAR` | — | 频段号 |
+| `频段指示` | 否 | `VARCHAR` | — | 频段号（**值为 `5` 表示 800M 小区，SDR 退旧时仅可迁移至 `是否支持800M = 是` 的单板**） |
 | `上行链路的中心载频(MHz)` | 否 | `DOUBLE` | — | 上行中心频点 |
 | `下行链路的中心载频(MHz)` | 否 | `DOUBLE` | — | 下行中心频点 |
 
