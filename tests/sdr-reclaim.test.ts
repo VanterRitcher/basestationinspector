@@ -34,23 +34,25 @@ async function run(): Promise<void> {
         ['EUtranCellFDD', '/ManagedElement/ENBFunctionFDD/EUtranCellFDD'],
       ],
       ManagedElement: [
-        ['子网', '网元ID', '网元名称', '网元类型'],
-        ['30', '5001', '场景1_标准可倒纤退板', 'SDR'],
-        ['30', '5002', '场景2_算力可合但光口不足', 'SDR'],
-        ['30', '5003', '场景3_经FS纯软调退板', 'SDR'],
-        ['30', '5004', '场景4_经CFS端口映射退板', 'SDR'],
-        ['30', '5005', '场景5_超级小区不可拆散', 'SDR'],
-        ['30', '5006', '场景6_已有空板与一体化排除', 'SDR'],
-        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR'],
-        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR'],
-        ['30', '5009', '场景9_同成本优先免重平衡', 'SDR'],
-        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR'],
-        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR'],
-        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR'],
-        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR'],
-        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR'],
-        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR'],
-        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR'],
+        ['子网', '网元ID', '网元名称', '网元类型', '网元链路状态'],
+        ['30', '5001', '场景1_标准可倒纤退板', 'SDR', '正常'],
+        ['30', '5002', '场景2_算力可合但光口不足', 'SDR', '正常'],
+        ['30', '5003', '场景3_经FS纯软调退板', 'SDR', '正常'],
+        ['30', '5004', '场景4_经CFS端口映射退板', 'SDR', '正常'],
+        ['30', '5005', '场景5_超级小区不可拆散', 'SDR', '正常'],
+        ['30', '5006', '场景6_已有空板与一体化排除', 'SDR', '正常'],
+        ['30', '5007', '场景7_FS纯软调优先于倒纤', 'SDR', '正常'],
+        ['30', '5008', '场景8_最优保留子集免重平衡', 'SDR', '正常'],
+        ['30', '5009', '场景9_同成本优先免重平衡', 'SDR', '正常'],
+        ['30', '5010', '场景10_目标板集中合并迁入', 'SDR', '正常'],
+        ['30', '5011', '场景11_最小成本重平衡与顺序', 'SDR', '正常'],
+        ['30', '5012', '场景12_跨型号同能力且异构光口退板', 'SDR', '正常'],
+        ['30', '5013', '场景13_800M小区强制保留支持800M板', 'SDR', '正常'],
+        ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', '正常'],
+        ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', '正常'],
+        ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', '正常'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', '正常'],
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', '断链'],
       ],
       SubRack: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '子架类型', '子架描述信息'],
@@ -71,9 +73,11 @@ async function run(): Promise<void> {
         ['30', '5014', '场景14_受800M支持限制无法退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5015', '场景15_Qcell与非Qcell禁止混配', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
         ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', 'Equipment=1,Rack=1,SubRack=1', '8', 'BBU机框'],
       ],
       SdrDeviceGroup: [
-        ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式'],
+        ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '单板产品信息_产品名称', '单板功能模式', '运行状态'],
         // NE 5001: 2x BPN0 (3x20M, 6 ports), Slot 6 (2 cells, 2 fibers) + Slot 7 (1 cell, 1 fiber) -> reclaim 1!
         ['30', '5001', '场景1_标准可倒纤退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
         ['30', '5001', '场景1_标准可倒纤退板', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3'],
@@ -215,6 +219,20 @@ async function run(): Promise<void> {
         ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
         ['30', '5016', '场景16_Qcell与Qcell可合并且与普通板隔离', 'SDR', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', ''],
+
+        // NE 5017: 3 BPN0 in EMS: Slot 6 (运行状态=0, 1 cell), Slot 7 (运行状态=0, 1 cell), Slot 8 (运行状态=1 不在基站, 0 cells)
+        //   -> Slot 8 must be excluded BEFORE calculation! Only 2 in-place boards counted -> 0 existingIdleBoards, 1 reclaimableActive, 1 totalReclaimable!
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3', '0'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3', '0'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=8,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3', '1'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', '', '0'],
+        ['30', '5017', '场景17_运行状态1不在位板件剔除', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', '', '0'],
+
+        // NE 5018: Disconnected NE (网元链路状态=断链), 2 BPN0 (运行状态=0, pre-disconnect snapshot) -> must warn 需现场核实!
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3', '0'],
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1', 'BPN0', 'M_FDL3', '0'],
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', '', '0'],
+        ['30', '5018', '场景18_断链网元给出需现场核实提示', 'SDR', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'RRU8862', '', '0'],
       ],
       FiberCable: [
         ['子网', '网元ID', '网元名称', '网元类型', 'LDN', '拓扑结构中的上级光口', '拓扑结构中的下级光口'],
@@ -300,6 +318,12 @@ async function run(): Promise<void> {
         ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
         ['30', '5016', '场景16', 'SDR', 'Equipment=1,FiberCable=3', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5017
+        ['30', '5017', '场景17', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5017', '场景17', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        // NE 5018
+        ['30', '5018', '场景18', 'SDR', 'Equipment=1,FiberCable=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
+        ['30', '5018', '场景18', 'SDR', 'Equipment=1,FiberCable=2', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1,FiberDeviceSet=1,FiberDevice=1'],
       ],
       ECellEquipmentFunction: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '射频单元应用模式', '使用的RRU', '关联的基带设备'],
@@ -383,6 +407,12 @@ async function run(): Promise<void> {
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=1', '1', '3', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=2,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=2', '2', '3', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=3,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,ECellEquipmentFunction=3', '3', '0', 'Equipment=1,Rack=53,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=4,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5017
+        ['30', '5017', 'SDR', 'ENBFunctionFDD=17,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5017', 'SDR', 'ENBFunctionFDD=17,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        // NE 5018
+        ['30', '5018', 'SDR', 'ENBFunctionFDD=18,ECellEquipmentFunction=1', '1', '0', 'Equipment=1,Rack=51,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=6,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
+        ['30', '5018', 'SDR', 'ENBFunctionFDD=18,ECellEquipmentFunction=2', '2', '0', 'Equipment=1,Rack=52,SubRack=1,Slot=1,PlugInUnit=1,SdrDeviceGroup=1', 'Equipment=1,Rack=1,SubRack=1,Slot=7,PlugInUnit=1,SdrDeviceGroup=1,BpDeviceSet=1,BpDevice=1'],
       ],
       EUtranCellFDD: [
         ['子网', '网元ID', '网元类型', 'LDN', '对象标识', '用户标识', '小区标识', '基带资源配置', '上行链路的中心载频(MHz)', '下行链路的中心载频(MHz)', '频段指示', '小区下行系统频域带宽(MHz)', '小区上行系统频域带宽(MHz)'],
@@ -453,6 +483,12 @@ async function run(): Promise<void> {
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=1', '1', 'S16-Qcell1', '1', 'ENBFunctionFDD=16,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=2', '2', 'S16-Qcell2', '2', 'ENBFunctionFDD=16,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
         ['30', '5016', 'SDR', 'ENBFunctionFDD=16,EUtranCellFDD=3', '3', 'S16-Normal3', '3', 'ENBFunctionFDD=16,ECellEquipmentFunction=3', '1755', '1850', '3', '5', '5'],
+        // NE 5017
+        ['30', '5017', 'SDR', 'ENBFunctionFDD=17,EUtranCellFDD=1', '1', 'S17-Cell1', '1', 'ENBFunctionFDD=17,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5017', 'SDR', 'ENBFunctionFDD=17,EUtranCellFDD=2', '2', 'S17-Cell2', '2', 'ENBFunctionFDD=17,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
+        // NE 5018
+        ['30', '5018', 'SDR', 'ENBFunctionFDD=18,EUtranCellFDD=1', '1', 'S18-Cell1', '1', 'ENBFunctionFDD=18,ECellEquipmentFunction=1', '1755', '1850', '3', '5', '5'],
+        ['30', '5018', 'SDR', 'ENBFunctionFDD=18,EUtranCellFDD=2', '2', 'S18-Cell2', '2', 'ENBFunctionFDD=18,ECellEquipmentFunction=2', '1755', '1850', '3', '5', '5'],
       ],
     });
 
@@ -641,8 +677,29 @@ async function run(): Promise<void> {
     assert.ok(String(p16[0]['迁移单元类型']).includes('Qcell'), 'Moved bundle must be a Qcell bundle');
     assert.ok(String(c16['建议保留板']).includes('R1_S4'), 'Non-Qcell board Slot 4 must remain isolated & kept');
 
+    // Case 17: SdrDeviceGroup.运行状态=1 (不在位板件) must be excluded BEFORE reclaim calculation!
+    const c17 = byNe('5017');
+    assert.ok(c17);
+    assert.equal(String(c17['网元链路状态']), '正常');
+    assert.equal(Number(c17['现有板数']), 2, '运行状态=1 (Slot 8) must be excluded, leaving 2 in-place boards');
+    assert.equal(Number(c17['现有空板数']), 0, 'Excluded Slot 8 must NOT be falsely reported as an idle board to pull');
+    assert.equal(Number(c17['腾挪新增可退板数']), 1);
+    assert.equal(Number(c17['总计可退旧板数']), 1);
+    assert.ok(!String(c17['建议拔出退旧板']).includes('R1_S8'), 'Absent Slot 8 must NOT appear in reclaim board list');
+    assert.ok(String(c17['核查说明']).includes('已剔除 1 块运行状态=1'), 'Note should transparently report excluded absent board');
+
+    // Case 18: Disconnected NE (网元链路状态=断链) must warn 需现场核实 in summary & migration plan!
+    const c18 = byNe('5018');
+    assert.ok(c18);
+    assert.equal(String(c18['网元链路状态']), '断链');
+    assert.ok(String(c18['核查结论']).includes('网元断链·需现场核实'), 'Disconnected NE verdict must flag field verification');
+    assert.ok(String(c18['核查说明']).includes('需现场核实'), 'Disconnected NE note must explain snapshot risk');
+    const p18 = planRes.rows.filter((r) => String(r['网元ID']) === '5018');
+    assert.equal(p18.length, 1);
+    assert.ok(String(p18[0]['网元链路状态']).includes('断链') && String(p18[0]['网元链路状态']).includes('需现场核实'));
+
     console.log(
-      '  ✓ All 16 SDR reclaim + 800M + Qcell isolation + cross-model same-capability + min-step optimizer cases verified!'
+      '  ✓ All 18 SDR reclaim + absent board filter (运行状态=1) + disconnected NE warning (断链) + 800M + Qcell + cross-model + min-step cases verified!'
     );
     console.log('\nALL SDR RECLAIM & CFS/FS TESTS PASSED ✓');
   } finally {

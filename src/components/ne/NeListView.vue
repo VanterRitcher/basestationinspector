@@ -175,6 +175,10 @@ function formatExtValue(val: unknown): string {
 }
 
 function isAlertColumn(col: string, val: unknown): 'error' | 'warn' | 'none' {
+  // 网元链路状态为「断链」时高亮预警（断链基站的硬件运行状态为断链前快照，需现场核实）
+  if (col === '网元链路状态' && String(val ?? '').includes('断链')) {
+    return 'warn';
+  }
   const num = Number(val);
   if (/(异常|告警|error|alert|超配|冲突)/i.test(col) && Number.isFinite(num) && num > 0) {
     return /(warn|预警)/i.test(col) ? 'warn' : 'error';

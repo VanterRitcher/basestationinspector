@@ -5,6 +5,7 @@
 -- ============================================================================
 
 -- 2.1 ITBBU 网元清单（ManagedElement 优先，兜底从 ReplaceableUnit 补齐）
+--     同步提取「网元链路状态」（正常 / 断链），并生成 is_ne_disconnected 布尔标记供下游核查与前端展示
 CREATE OR REPLACE TABLE cdm_itbbu_ne AS
 WITH from_me AS (
   SELECT
@@ -14,6 +15,7 @@ WITH from_me AS (
     COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
     COALESCE(NULLIF(TRIM("网元类型"), ''), 'ITBBU') AS ne_type,
     'ITBBU' AS platform,
+    norm_ne_link_status("网元链路状态") AS ne_link_status,
     1 AS prio,
     _source_file,
     _row_num
@@ -28,15 +30,42 @@ from_ru AS (
     COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
     'ITBBU' AS ne_type,
     'ITBBU' AS platform,
+    norm_ne_link_status("网元链路状态") AS ne_link_status,
     2 AS prio,
     _source_file,
     _row_num
   FROM raw_itbbu_ru
   WHERE norm_id("子网") <> '' AND norm_id("网元ID") <> ''
+),
+-- 合并多来源记录，同一网元优先保留 ManagedElement 的基础信息，并从任意非空来源补齐网元链路状态
+combined AS (
+  SELECT * FROM from_me UNION ALL SELECT * FROM from_ru
+),
+link_status_by_ne AS (
+  SELECT
+    ne_id,
+    ARG_MIN(ne_link_status, CASE WHEN ne_link_status <> '' THEN prio ELSE 99 END) AS best_link_status
+  FROM combined
+  GROUP BY ne_id
+),
+picked AS (
+  SELECT ne_id, subnet_id, meid, ne_name, ne_type, platform, _source_file, _row_num
+  FROM combined
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id ORDER BY prio ASC, _row_num ASC) = 1
 )
-SELECT ne_id, subnet_id, meid, ne_name, ne_type, platform, _source_file, _row_num
-FROM (SELECT * FROM from_me UNION ALL SELECT * FROM from_ru)
-QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id ORDER BY prio ASC, _row_num ASC) = 1;
+SELECT
+  p.ne_id,
+  p.subnet_id,
+  p.meid,
+  p.ne_name,
+  p.ne_type,
+  p.platform,
+  COALESCE(ls.best_link_status, '') AS ne_link_status,
+  (COALESCE(ls.best_link_status, '') = '断链') AS is_ne_disconnected,
+  p._source_file,
+  p._row_num
+FROM picked p
+LEFT JOIN link_status_by_ne ls ON ls.ne_id = p.ne_id;
 
 -- 2.2 ITBBU 物理光路 (RiCable)
 CREATE OR REPLACE TABLE cdm_itbbu_fiber AS
@@ -103,6 +132,7 @@ SELECT
 FROM split_devs s;
 
 -- 2.4 ITBBU 硬件单元表 (ReplaceableUnit + itbbu_equip_type + itbbu_capacity)
+--     解析「运行状态」字段：0=实际在基站上(is_hw_present=TRUE)，1=实际不在基站仅网管留存(is_hw_present=FALSE)
 CREATE OR REPLACE TABLE cdm_itbbu_hw AS
 WITH base_ru AS (
   SELECT
@@ -114,6 +144,9 @@ WITH base_ru AS (
     COALESCE(NULLIF(norm_id("槽位编号"), ''), '') AS slot_no,
     COALESCE(NULLIF(TRIM("硬件功能"), ''), '') AS hw_func,
     COALESCE(NULLIF(TRIM("设备功能模式"), ''), '') AS func_mode,
+    norm_hw_run_status("运行状态") AS hw_run_status,
+    -- 运行状态为 '1' 表示硬件实际不在基站上；'0' 或未上报(空) 默认视为在位
+    (norm_hw_run_status("运行状态") <> '1') AS is_hw_present,
     _source_file,
     _row_num
   FROM raw_itbbu_ru

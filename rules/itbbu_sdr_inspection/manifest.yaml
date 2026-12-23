@@ -37,14 +37,14 @@ sources:
     platform: ITBBU
     sheet: ManagedElement
     optional: true
-    fallback_cols: [子网, 网元ID, 网元名称, 网元类型]
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, 网元链路状态]
 
   - table: raw_itbbu_ru
     moc: /ManagedElement/Equipment/ReplaceableUnit
     platform: ITBBU
     sheet: ReplaceableUnit
     optional: true
-    fallback_cols: [子网, 网元ID, 网元名称, LDN, 对象标识, 设备名称, 设备功能模式, 硬件功能, 槽位编号, 用户定义信息]
+    fallback_cols: [子网, 网元ID, 网元名称, 网元链路状态, LDN, 对象标识, 设备名称, 设备功能模式, 硬件功能, 槽位编号, 用户定义信息, 运行状态]
 
   - table: raw_itbbu_ri_cable
     moc: /ManagedElement/Equipment/RiCable
@@ -208,7 +208,7 @@ sources:
     platform: SDR
     sheet: ManagedElement
     optional: true
-    fallback_cols: [子网, 网元ID, 网元名称, 网元类型]
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, 网元链路状态]
 
   - table: raw_sdr_subrack
     moc: /ManagedElement/Equipment/Rack/SubRack
@@ -222,7 +222,7 @@ sources:
     platform: SDR
     sheet: SdrDeviceGroup
     optional: true
-    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, LDN, 单板产品信息_产品名称, 物理板类型, 单板功能模式]
+    fallback_cols: [子网, 网元ID, 网元名称, 网元类型, 网元链路状态, LDN, 单板产品信息_产品名称, 物理板类型, 单板功能模式, 运行状态]
 
   - table: raw_sdr_fiber_cable
     moc: /ManagedElement/Equipment/FiberCable

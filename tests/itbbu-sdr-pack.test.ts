@@ -52,13 +52,13 @@ async function run(): Promise<void> {
         ['CUCarrierNB', '/ManagedElement/ENBCUCPFunction/CUNBIOT/CUEUtranCellNBIoT/CUCarrierNB'],
       ],
       ManagedElement: [
-        ['子网', '网元ID', '网元名称', '网元类型'],
-        ['10', '1001', '核心枢纽ITBBU', 'ITBBU'],
+        ['子网', '网元ID', '网元名称', '网元类型', '网元链路状态'],
+        ['10', '1001', '核心枢纽ITBBU', 'ITBBU', '正常'],
       ],
       ReplaceableUnit: [
-        ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '设备功能模式', '硬件功能', '槽位编号', '用户定义信息', '机框位置'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_6', 'VBP_1_6', 'VBPd04', 'M_NR_FDL', 'BBU', '6', '6槽基带板', 'Equipment=1,SubRack=1'],
-        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPd04', 'M_NR_FDL', 'BBU', '7', '7槽基带板', 'Equipment=1,SubRack=1'],
+        ['子网', '网元ID', '网元名称', 'LDN', '对象标识', '设备名称', '设备功能模式', '硬件功能', '槽位编号', '用户定义信息', '机框位置', '运行状态'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_6', 'VBP_1_6', 'VBPd04', 'M_NR_FDL', 'BBU', '6', '6槽基带板', 'Equipment=1,SubRack=1', '0'],
+        ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VBP_1_7', 'VBP_1_7', 'VBPd04', 'M_NR_FDL', 'BBU', '7', '7槽基带板', 'Equipment=1,SubRack=1', '1'],
         ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=VSW_1_1', 'VSW_1_1', 'VSWd2', '', '主控', '1', '主控板', 'Equipment=1,SubRack=1'],
         ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=AAU_10', 'AAU_10', 'A9611A', '', 'AAU', '', '楼顶AAU10', ''],
         ['10', '1001', '核心枢纽ITBBU', 'Equipment=1,ReplaceableUnit=RRU_20', 'RRU_20', 'R8862A', '', 'RRU', '', '宏站RRU20', ''],
@@ -337,6 +337,13 @@ async function run(): Promise<void> {
     assert.equal(vbp6.ext['total_optical_ports'], 6);
     assert.equal(vbp6.ext['used_optical_ports'], 2);
     assert.equal(vbp6.ext['free_optical_ports'], 4, 'VBP_1_6 should report 4 free optical ports');
+    assert.equal(vbp6.ext['网元链路状态'], '正常');
+    assert.equal(vbp6.ext['运行状态'], '在位(0)');
+    assert.equal(vbp6.ext['is_hw_present'], true);
+    const vbp7 = itbbuTopo.boards.find((b) => b.board_id === 'VBP_1_7');
+    assert.ok(vbp7);
+    assert.equal(vbp7.ext['运行状态'], '不在位(1)');
+    assert.equal(vbp7.ext['is_hw_present'], false);
 
     // NR multi-PLMN deduplication & CPList supercell check
     const nrCells = itbbuTopo.cells.filter((c) => c.ext['制式'] === 'NR');

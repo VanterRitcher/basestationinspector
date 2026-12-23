@@ -1,26 +1,57 @@
 import type { DuckDBConnection } from '@duckdb/node-api';
 import type { ResultDatasetMeta } from '@shared/types';
 
+/**
+ * 单制式能力上限（源自 sdr_capacity 拆解后的 stg_capacity_rat 表）
+ */
 interface RatCapLimit {
+  /** 该制式支持的最大载波数（例如 FDL_3_20 -> 3） */
   maxCarriers: number;
+  /** 单载波允许的最大带宽，单位 MHz（例如 FDL_3_20 -> 20） */
   maxPerBwM: number;
+  /** 该制式支持的总带宽上限，单位 MHz（例如 3 * 20 = 60） */
   maxTotalBwM: number;
 }
 
+/**
+ * 单块 SDR 基带板的基础信息与在位/链路状态
+ */
 interface SdrBoardInfo {
+  /** 复合网元键：子网-网元ID（例如 30-5001） */
   neId: string;
+  /** 网元 ID（纯数字编号，用于报表展示） */
   meid: string;
+  /** 网元名称 */
   neName: string;
+  /** 网元链路状态：'正常' | '断链' | ''（空表示源表未提供该列） */
+  neLinkStatus: string;
+  /** 是否断链：true 表示网元与网管当前断链，运行状态仅代表断链前值，需现场核实 */
+  isNeDisconnected: boolean;
+  /** 单板硬件标识：R{机架}_S{槽位}（例如 R1_S6） */
   boardId: string;
+  /** 槽位展示标签（例如 槽位 6） */
   slotLabel: string;
+  /** 槽位数字编号（用于排序与最小槽位打破平局） */
   slotNum: number;
+  /** 归一化后的单板型号（已根据物理板类型区分 BPL1 与 BPL1A） */
   boardModel: string;
+  /** 单板功能模式（来自 SdrDeviceGroup.单板功能模式） */
   funcMode: string;
+  /** 硬件运行状态：'0'=实际在基站上，'1'=仅网管有数据、实际不在基站上，''=未上报 */
+  hwRunStatus: string;
+  /** 硬件是否实际在基站上（运行状态 !== '1'；SDR 退旧核查会先剔除 isHwPresent=false 的板件） */
+  isHwPresent: boolean;
+  /** 能力摘要展示文本（例如 FDL:3×20M / NB:3×0.18M） */
   capSummary: string;
+  /** 是否在 sdr_capacity 字典中成功匹配到能力配置 */
   hasCapEntry: boolean;
+  /** 能力字典命中的型号键（精确匹配为型号名，兼容旧版两列字典时为 ''，未命中为 null） */
   capMatchModel: string | null;
+  /** 该单板型号+功能模式是否支持 800M(频段5) 小区 */
   supports800m: boolean;
+  /** 单板物理光口总数上限（源自 sdr_equip_type.光口数，未配置为 null） */
   totalOpticalPorts: number | null;
+  /** 单板当前已占用的物理光口数 */
   usedOpticalPorts: number;
 }
 
@@ -111,10 +142,16 @@ interface ReclaimSolution {
   cost: MoveCost;
 }
 
+/**
+ * 「SDR 板件退旧腾挪核查」汇总报表的一行记录
+ * 注意：粒度为「单个网元 + 同一种规范化支持能力组」，而非“一网元固定一行”
+ */
 interface SummaryRow {
   _ne_id: string;
   neId: string;
   neName: string;
+  /** 网元链路状态（正常 / 断链 / —），断链网元需现场核实 */
+  neLinkStatus: string;
   boardModel: string;
   funcMode: string;
   capSummary: string;
@@ -133,10 +170,15 @@ interface SummaryRow {
   note: string;
 }
 
+/**
+ * 「SDR 板件退旧迁移明细」报表的一行执行步骤
+ */
 interface PlanRow {
   _ne_id: string;
   neId: string;
   neName: string;
+  /** 网元链路状态（断链时显式标注「断链(需现场核实)」提醒施工人员） */
+  neLinkStatus: string;
   boardModel: string;
   stepOrder: number;
   srcBoard: string;
@@ -244,6 +286,12 @@ function binSymmetrySig(bin: BoardBinState): string {
     .join(',')}`;
 }
 
+/**
+ * 生成支持能力的规范化签名键（canonicalCapKey），作为同一网元内的退旧腾挪分组依据：
+ * - 同网元下，只要两块在位板件的支持能力签名完全一致，就归入同一分组（即汇总表中的同一行），允许跨型号互相腾挪；
+ * - 若同一网元下存在多种不同支持能力的板件（例如同时有 3×20M 的 BPL1 和 6×20M 的 BPL1A），则会拆分为多个分组，
+ *   因此在汇总报表中该网元就会显示为多行。
+ */
 function buildCanonicalCapKey(ratCaps: Map<string, RatCapLimit>): string {
   return Array.from(ratCaps.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -251,6 +299,13 @@ function buildCanonicalCapKey(ratCaps: Map<string, RatCapLimit>): string {
     .join(';');
 }
 
+/**
+ * 格式化一个能力组内的「基带板型号」展示文本：
+ * - 当组内只有 1 种型号时（即使有 2 块或更多同型号板），只返回纯型号名（如 "BPN0"），
+ *   因为板件总块数已由相邻的「现有板数」列体现，不重复写 "BPN0×2"；
+ * - 当组内混合了 >= 2 种不同型号（跨型号同支持能力腾挪）时，「现有板数」只展示总块数，
+ *   为直观区分各型号构成比例，此处会拼接为 "型号A×数量 + 型号B×数量"（如 "BPL1×2 + BPN0×1"）。
+ */
 function formatGroupModels(boards: SdrBoardInfo[]): { text: string; isMixed: boolean } {
   const counts = new Map<string, number>();
   for (const b of boards) {
@@ -1179,14 +1234,27 @@ async function tableExists(conn: DuckDBConnection, name: string): Promise<boolea
 }
 
 /**
- * Runs SDR physical board pull-out / reclamation analysis on the active CDM tables.
- * Enforces:
- *   1. Same NE + Same Support Capability (cross-model / cross-funcMode allowed; excluding all-in-one SubRack=5, CFS, FS)
- *   2. Strict same-board fiber re-patching respecting each target board's own optical port ceiling (FS uses 0 ports)
- *   3. Supercells are atomic and never split across boards
- *   4. Per-RAT capacity ceiling (FDL + NB) + optical port ceiling (`光口数`) verified simultaneously
+ * 执行 SDR 物理拔板退旧腾挪核查（基于内存 DuckDB 中的标准化 CDM 表）。
  *
- * Materializes two DuckDB tables:
+ * 核心业务规则与约束：
+ *   0. 在位过滤与断链核实：
+ *      - 先剔除 SdrDeviceGroup.运行状态 = 1（实际不在基站上、仅网管存在数据）的板件，仅对在位板件参与计算；
+ *      - 对 网元链路状态 = '断链' 的网元，因运行状态保留的是断链前快照，在核查结论与说明中给出「需现场核实」提示。
+ *   1. 报表分组粒度（为什么有的网元 1 行、有的网元多行）：
+ *      - 按「网元 + 规范化支持能力签名」分组（缺少能力字典的板按「网元 + 型号 + 功能模式」分组）；
+ *      - 同网元下同支持能力板件允许跨型号/跨功能模式腾挪（排除一体化 SubRack=5、CFS、FS）；
+ *      - 同网元下若存在多种不同支持能力的板件，因不同能力间不能腾挪，故拆分成多行分别评估。
+ *   2. 物理光口与倒纤约束：
+ *      - 小区迁入哪块保留板，其直连光缆必须同步倒纤至该保留板，并严格校验每块保留板自身型号的光口上限（FS 经背板交换不占基带板光口）。
+ *   3. 原子迁移单元约束（并查集 Union-Find）：
+ *      - 超级小区所有成员绑定为一个不可拆分的原子单元；
+ *      - 挂接在同一根基带板直连光纤上的小区绑定为一个原子单元。
+ *   4. 分制式容量、800M 与 Qcell 隔离约束：
+ *      - 同时校验 FDD-LTE / NB-IoT 的载波数、单载波带宽与总带宽上限；
+ *      - 800M(频段5) 小区仅可迁入 sdr_capacity.是否支持800M='是' 的目标板；
+ *      - Qcell(ECellEquipmentFunction.射频单元应用模式=3) 小区不得与非 Qcell 小区混配在同一单板。
+ *
+ * 产物物化至两张 DuckDB 内存表：
  *   - `__view_sdr_board_reclaim_summary` ("SDR 板件退旧腾挪核查")
  *   - `__view_sdr_board_reclaim_plan`    ("SDR 板件退旧迁移明细")
  */
@@ -1206,17 +1274,21 @@ export async function runSdrBoardReclaimAnalysis(
     if (!(await tableExists(conn, t))) return [];
   }
 
-  // 1. Load SDR baseband boards (excluding SubRack=5 all-in-one devices)
+  // 1. 读取全部 SDR 基带板（排除 SubRack=5 一体化设备），同时带上「网元链路状态」与单板「运行状态」
   const boardReader = await conn.runAndReadAll(`
     SELECT
       b.ne_id,
       COALESCE(n.meid, b.ne_id) AS meid,
       COALESCE(n.ne_name, b.ne_id) AS ne_name,
+      COALESCE(n.ne_link_status, '') AS ne_link_status,
+      COALESCE(n.is_ne_disconnected, FALSE) AS is_ne_disconnected,
       b.board_id,
       b.slot_label,
       COALESCE(TRY_CAST(b.slot_no AS INTEGER), 999) AS slot_num,
       b.board_model,
       b.func_mode,
+      COALESCE(b.hw_run_status, '') AS hw_run_status,
+      COALESCE(b.is_hw_present, TRUE) AS is_hw_present,
       COALESCE(NULLIF(b.cap_summary_label, ''), '未配置能力') AS cap_summary,
       b.has_cap_entry,
       b.cap_match_model,
@@ -1231,15 +1303,19 @@ export async function runSdrBoardReclaimAnalysis(
   const boardRawRows = boardReader.getRowObjectsJson() as Record<string, unknown>[];
   if (boardRawRows.length === 0) return [];
 
-  const allBoards: SdrBoardInfo[] = boardRawRows.map((r) => ({
+  const allRawBoards: SdrBoardInfo[] = boardRawRows.map((r) => ({
     neId: toStr(r.ne_id),
     meid: toStr(r.meid),
     neName: toStr(r.ne_name),
+    neLinkStatus: toStr(r.ne_link_status),
+    isNeDisconnected: toBool(r.is_ne_disconnected),
     boardId: toStr(r.board_id),
     slotLabel: toStr(r.slot_label),
     slotNum: toNum(r.slot_num, 999),
     boardModel: toStr(r.board_model),
     funcMode: toStr(r.func_mode),
+    hwRunStatus: toStr(r.hw_run_status),
+    isHwPresent: toBool(r.is_hw_present),
     capSummary: toStr(r.cap_summary),
     hasCapEntry: toBool(r.has_cap_entry),
     capMatchModel: r.cap_match_model === null || r.cap_match_model === undefined ? null : toStr(r.cap_match_model),
@@ -1247,6 +1323,22 @@ export async function runSdrBoardReclaimAnalysis(
     totalOpticalPorts: toNullableInt(r.total_optical_ports),
     usedOpticalPorts: toNum(r.used_optical_ports, 0),
   }));
+
+  // 1.1 剔除实际不在基站上的板件（运行状态 = 1 -> isHwPresent = false）
+  //     仅保留实际在位板件（运行状态 = 0 或旧表未提供运行状态）参与退旧计算；
+  //     被剔除的不在位板件按网元汇总记录，便于在同网元核查说明中给出透明提示。
+  const allBoards: SdrBoardInfo[] = [];
+  const excludedAbsentByNe = new Map<string, SdrBoardInfo[]>();
+  for (const b of allRawBoards) {
+    if (!b.isHwPresent) {
+      const list = excludedAbsentByNe.get(b.neId) ?? [];
+      list.push(b);
+      excludedAbsentByNe.set(b.neId, list);
+      continue;
+    }
+    allBoards.push(b);
+  }
+  if (allBoards.length === 0) return [];
 
   // 2. Load SDR per-RAT capacity rules keyed by (model_name, func_mode)
   const capReader = await conn.runAndReadAll(`
@@ -1344,7 +1436,7 @@ export async function runSdrBoardReclaimAnalysis(
     set.add(cid);
   }
 
-  // 4. Load direct optical trunks plugged into SDR baseband boards
+  // 4. 加载直接插在“在位 SDR 基带板”上的物理光纤主干（同样排除一体化设备与运行状态=1不在位板件）
   const trunkReader = await conn.runAndReadAll(`
     SELECT DISTINCT
       f.ne_id,
@@ -1357,6 +1449,7 @@ export async function runSdrBoardReclaimAnalysis(
       ON b.ne_id = f.ne_id
      AND b.platform = 'SDR'
      AND NOT COALESCE(b.is_all_in_one, FALSE)
+     AND COALESCE(b.is_hw_present, TRUE)
      AND (f.source_node = b.board_id OR f.target_node = b.board_id)
     WHERE f.media_type = 'OPTICAL'
   `);
@@ -1377,8 +1470,10 @@ export async function runSdrBoardReclaimAnalysis(
     trunkByNeCable.set(`${info.neId}||${info.cableId}`, info);
   }
 
-  // 5. Group SDR boards by (neId, canonical Support Capability) — boards with the same support capability can migrate across models/modes!
-  //    Boards missing a capability entry remain grouped by (neId, boardModel, funcMode) for clear missing-dict reporting.
+  // 5. 按「网元 + 规范化支持能力签名」将已剔除不在位板件后的在位 SDR 基带板分组：
+  //    - 同一网元下支持能力完全相同的板件合并为一组（汇总表输出 1 行），允许跨型号/跨功能模式互相腾挪；
+  //    - 同一网元下存在多种不同支持能力的板件时，拆分为多个独立分组（汇总表输出多行）；
+  //    - 缺失能力字典的板件按「网元 + 型号 + 功能模式」独立分组，便于提示补齐 sdr_capacity 字典。
   const boardGroups = new Map<string, SdrBoardInfo[]>();
   for (const b of allBoards) {
     const capLookupKey = b.capMatchModel !== null ? `${b.capMatchModel}||${b.funcMode}` : '';
@@ -1398,6 +1493,23 @@ export async function runSdrBoardReclaimAnalysis(
   for (const boards of boardGroups.values()) {
     const first = boards[0];
     const neId = first.neId;
+    const neLinkStatusDisplay = first.neLinkStatus || '—';
+    const isNeDisconnected = first.isNeDisconnected;
+    // 汇总该网元中被剔除的不在位板件（运行状态=1），用于在核查说明中给出透明提示
+    const excludedAbsentBoards = excludedAbsentByNe.get(neId) ?? [];
+    const excludedAbsentNote =
+      excludedAbsentBoards.length > 0
+        ? `；已剔除 ${excludedAbsentBoards.length} 块运行状态=1(不在基站)板件: ${excludedAbsentBoards
+            .map((b) => `${b.slotLabel}(${b.boardId},${b.boardModel})`)
+            .join(', ')}`
+        : '';
+    // 断链网元的运行状态保留的是断链前历史值，需在核查结论与说明中显式提示现场核实
+    const disconnectedPrefix = isNeDisconnected
+      ? '【网元断链·需现场核实：运行状态为断链前值，请现场核实单板实际在位情况】'
+      : '';
+    const decorateVerdict = (baseVerdict: string): string =>
+      isNeDisconnected ? `${baseVerdict}（网元断链·需现场核实）` : baseVerdict;
+
     const boardIdSet = new Set(boards.map((b) => b.boardId));
     const boardById = new Map(boards.map((b) => [b.boardId, b]));
     const capLookupKey =
@@ -1457,12 +1569,14 @@ export async function runSdrBoardReclaimAnalysis(
       }
     }
 
-    // Handle missing capability dictionary
+    // 缺少能力字典时无法进行算力压缩计算，但仍输出空板统计、断链核实提示与已剔除不在位板提示
     if (!first.hasCapEntry) {
+      const baseVerdict = idleBoards.length > 0 ? '已有空板(缺少能力字典)' : '缺少能力字典';
       summaryRows.push({
         _ne_id: neId,
         neId: first.meid,
         neName: first.neName,
+        neLinkStatus: neLinkStatusDisplay,
         boardModel: groupModelText,
         funcMode: groupFuncModeText,
         capSummary: first.capSummary,
@@ -1472,13 +1586,13 @@ export async function runSdrBoardReclaimAnalysis(
         reclaimableActiveBoards: 0,
         totalReclaimableBoards: idleBoards.length,
         minRetainedBoards: activeBoards.length,
-        verdict: idleBoards.length > 0 ? '已有空板(缺少能力字典)' : '缺少能力字典',
+        verdict: decorateVerdict(baseVerdict),
         boardLoadDetail,
         keptBoardsText: activeBoards.map((b) => formatBoardTag(b, isMixedModels)).join(', ') || '—',
         reclaimBoardsText: idleBoards.map((b) => `${formatBoardTag(b, isMixedModels)}[空板]`).join(', ') || '—',
         totalMigrationSteps: 0,
         totalFiberMoves: 0,
-        note: '请在 sdr_capacity 字典中配置该单板型号与功能模式的支持能力',
+        note: `${disconnectedPrefix}请在 sdr_capacity 字典中配置该单板型号与功能模式的支持能力${excludedAbsentNote}`,
       });
       continue;
     }
@@ -1772,6 +1886,7 @@ export async function runSdrBoardReclaimAnalysis(
           _ne_id: neId,
           neId: first.meid,
           neName: first.neName,
+          neLinkStatus: isNeDisconnected ? '断链(需现场核实)' : neLinkStatusDisplay,
           boardModel: groupModelText,
           stepOrder: idx + 1,
           srcBoard: p.srcLabels,
@@ -1833,6 +1948,7 @@ export async function runSdrBoardReclaimAnalysis(
       _ne_id: neId,
       neId: first.meid,
       neName: first.neName,
+      neLinkStatus: neLinkStatusDisplay,
       boardModel: groupModelText,
       funcMode: groupFuncModeText,
       capSummary: first.capSummary,
@@ -1842,13 +1958,13 @@ export async function runSdrBoardReclaimAnalysis(
       reclaimableActiveBoards: reclaimableActive,
       totalReclaimableBoards: totalReclaimable,
       minRetainedBoards: bestK,
-      verdict,
+      verdict: decorateVerdict(verdict),
       boardLoadDetail,
       keptBoardsText: keptBoards.map((b) => formatBoardTag(b, isMixedModels)).join(', ') || '—',
       reclaimBoardsText: reclaimBoardParts.join(', ') || '—',
       totalMigrationSteps,
       totalFiberMoves,
-      note,
+      note: `${disconnectedPrefix}${note}${excludedAbsentNote}`,
     });
   }
 
@@ -1862,12 +1978,13 @@ export async function runSdrBoardReclaimAnalysis(
       a._ne_id.localeCompare(b._ne_id, 'zh-CN', { numeric: true })
   );
 
-  // 6. Materialize __view_sdr_board_reclaim_summary
+  // 6. 物化汇总报表 __view_sdr_board_reclaim_summary（「SDR 板件退旧腾挪核查」）
   await conn.run(`
     CREATE OR REPLACE TABLE __view_sdr_board_reclaim_summary (
       "_ne_id" VARCHAR,
       "网元ID" VARCHAR,
       "网元名称" VARCHAR,
+      "网元链路状态" VARCHAR,
       "基带板型号" VARCHAR,
       "单板功能模式" VARCHAR,
       "支持能力" VARCHAR,
@@ -1893,6 +2010,7 @@ export async function runSdrBoardReclaimAnalysis(
       sumAppender.appendVarchar(r._ne_id);
       sumAppender.appendVarchar(r.neId);
       sumAppender.appendVarchar(r.neName);
+      sumAppender.appendVarchar(r.neLinkStatus);
       sumAppender.appendVarchar(r.boardModel);
       sumAppender.appendVarchar(r.funcMode);
       sumAppender.appendVarchar(r.capSummary);
@@ -1916,12 +2034,13 @@ export async function runSdrBoardReclaimAnalysis(
     sumAppender.closeSync();
   }
 
-  // 7. Materialize __view_sdr_board_reclaim_plan
+  // 7. 物化迁移明细表 __view_sdr_board_reclaim_plan（「SDR 板件退旧迁移明细」）
   await conn.run(`
     CREATE OR REPLACE TABLE __view_sdr_board_reclaim_plan (
       "_ne_id" VARCHAR,
       "网元ID" VARCHAR,
       "网元名称" VARCHAR,
+      "网元链路状态" VARCHAR,
       "基带板型号" VARCHAR,
       "执行顺序" INTEGER,
       "源板件(建议拔出)" VARCHAR,
@@ -1941,6 +2060,7 @@ export async function runSdrBoardReclaimAnalysis(
       planAppender.appendVarchar(r._ne_id);
       planAppender.appendVarchar(r.neId);
       planAppender.appendVarchar(r.neName);
+      planAppender.appendVarchar(r.neLinkStatus);
       planAppender.appendVarchar(r.boardModel);
       planAppender.appendInteger(r.stepOrder);
       planAppender.appendVarchar(r.srcBoard);
@@ -1968,6 +2088,7 @@ export async function runSdrBoardReclaimAnalysis(
     columns: [
       '网元ID',
       '网元名称',
+      '网元链路状态',
       '基带板型号',
       '单板功能模式',
       '支持能力',
@@ -1997,6 +2118,7 @@ export async function runSdrBoardReclaimAnalysis(
     columns: [
       '网元ID',
       '网元名称',
+      '网元链路状态',
       '基带板型号',
       '执行顺序',
       '源板件(建议拔出)',

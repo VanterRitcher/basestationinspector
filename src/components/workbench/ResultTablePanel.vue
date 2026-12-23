@@ -427,6 +427,20 @@ function isHighlightRow(row: Record<string, unknown>): 'error' | 'warn' | 'norma
                 </span>
               </div>
 
+              <!-- 网元链路状态高亮标签：断链需现场核实，正常绿色提示 -->
+              <span
+                v-else-if="col === '网元链路状态' && formatCell(row[col]).includes('断链')"
+                class="inline-flex items-center rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-300 whitespace-nowrap"
+              >
+                {{ formatCell(row[col]) }}
+              </span>
+              <span
+                v-else-if="col === '网元链路状态' && formatCell(row[col]) === '正常'"
+                class="inline-flex items-center rounded border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-medium text-emerald-300 whitespace-nowrap"
+              >
+                正常
+              </span>
+
               <!-- Normal text cell -->
               <span v-else>{{ formatCell(row[col]) }}</span>
             </td>

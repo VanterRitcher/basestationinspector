@@ -64,6 +64,36 @@ CREATE OR REPLACE MACRO norm_sdr_model(raw_model, phy_board_type) AS
     ELSE TRIM(COALESCE(raw_model, ''))
   END;
 
+-- 网元链路状态归一化规则：
+--   '断链' -> 网元当前与网管断链（此时硬件运行状态为断链前的历史值，需现场核实）
+--   '正常' -> 网元与网管链路正常（硬件运行状态与现场实际一致）
+--   ''     -> 旧版导出表未携带该列时的兼容空值
+CREATE OR REPLACE MACRO norm_ne_link_status(v) AS
+  CASE
+    WHEN TRIM(COALESCE(CAST(v AS VARCHAR), '')) LIKE '%断链%' THEN '断链'
+    WHEN TRIM(COALESCE(CAST(v AS VARCHAR), '')) LIKE '%正常%' THEN '正常'
+    ELSE TRIM(COALESCE(CAST(v AS VARCHAR), ''))
+  END;
+
+-- 硬件运行状态归一化规则（适用于 ITBBU.ReplaceableUnit 与 SDR.SdrDeviceGroup 的「运行状态」列）：
+--   '0' -> 设备实际安装在基站上（在位）
+--   '1' -> 设备实际不在基站上，仅网管留存该配置数据（不在位，SDR退旧计算前需剔除）
+--   ''  -> 导出表未携带该列或为空时，默认兼容按在位处理，不误剔除
+CREATE OR REPLACE MACRO norm_hw_run_status(v) AS
+  CASE
+    WHEN norm_id(v) = '0' THEN '0'
+    WHEN norm_id(v) = '1' THEN '1'
+    ELSE ''
+  END;
+
+-- 硬件运行状态可读标签（用于前端属性抽屉与报表展示）
+CREATE OR REPLACE MACRO hw_run_status_label(v) AS
+  CASE norm_hw_run_status(v)
+    WHEN '0' THEN '在位(0)'
+    WHEN '1' THEN '不在位(1)'
+    ELSE '未上报'
+  END;
+
 -- 1.1 统一设备类型与光口数字典 (区分 platform: ITBBU / SDR)
 CREATE OR REPLACE TABLE stg_equip_type_dict AS
 SELECT

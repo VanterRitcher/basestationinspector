@@ -14,6 +14,7 @@ CREATE OR REPLACE MACRO sdr_hw_key(ldn_str) AS
   END;
 
 -- 3.1 SDR 网元清单（ManagedElement 优先，兜底从 SdrDeviceGroup 补齐）
+--     同步提取「网元链路状态」（正常 / 断链）；网元断链时，下属单板的运行状态仅代表断链前快照，后续退旧需给出核实提示
 CREATE OR REPLACE TABLE cdm_sdr_ne AS
 WITH from_me AS (
   SELECT
@@ -23,6 +24,7 @@ WITH from_me AS (
     COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
     COALESCE(NULLIF(TRIM("网元类型"), ''), 'SDR') AS ne_type,
     'SDR' AS platform,
+    norm_ne_link_status("网元链路状态") AS ne_link_status,
     1 AS prio,
     _source_file,
     _row_num
@@ -37,15 +39,42 @@ from_dg AS (
     COALESCE(NULLIF(TRIM("网元名称"), ''), norm_id("网元ID")) AS ne_name,
     COALESCE(NULLIF(TRIM("网元类型"), ''), 'SDR') AS ne_type,
     'SDR' AS platform,
+    norm_ne_link_status("网元链路状态") AS ne_link_status,
     2 AS prio,
     _source_file,
     _row_num
   FROM raw_sdr_device_group
   WHERE norm_id("子网") <> '' AND norm_id("网元ID") <> ''
+),
+-- 合并多来源记录，优先使用 ManagedElement 的网元元数据，并兼容仅 SdrDeviceGroup 携带网元链路状态的导出表
+combined AS (
+  SELECT * FROM from_me UNION ALL SELECT * FROM from_dg
+),
+link_status_by_ne AS (
+  SELECT
+    ne_id,
+    ARG_MIN(ne_link_status, CASE WHEN ne_link_status <> '' THEN prio ELSE 99 END) AS best_link_status
+  FROM combined
+  GROUP BY ne_id
+),
+picked AS (
+  SELECT ne_id, subnet_id, meid, ne_name, ne_type, platform, _source_file, _row_num
+  FROM combined
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id ORDER BY prio ASC, _row_num ASC) = 1
 )
-SELECT ne_id, subnet_id, meid, ne_name, ne_type, platform, _source_file, _row_num
-FROM (SELECT * FROM from_me UNION ALL SELECT * FROM from_dg)
-QUALIFY ROW_NUMBER() OVER (PARTITION BY ne_id ORDER BY prio ASC, _row_num ASC) = 1;
+SELECT
+  p.ne_id,
+  p.subnet_id,
+  p.meid,
+  p.ne_name,
+  p.ne_type,
+  p.platform,
+  COALESCE(ls.best_link_status, '') AS ne_link_status,
+  (COALESCE(ls.best_link_status, '') = '断链') AS is_ne_disconnected,
+  p._source_file,
+  p._row_num
+FROM picked p
+LEFT JOIN link_status_by_ne ls ON ls.ne_id = p.ne_id;
 
 -- 3.2 SDR 双介质物理连接表 (FiberCable 光纤 + EthernetInterfaceCable 以太网线)
 CREATE OR REPLACE TABLE cdm_sdr_fiber AS
@@ -128,6 +157,9 @@ base_dg AS (
     norm_id(regexp_extract(TRIM("LDN"), 'Slot=([^,;]+)', 1)) AS slot_no,
     norm_sdr_model("单板产品信息_产品名称", "物理板类型") AS model_name,
     COALESCE(NULLIF(TRIM("单板功能模式"), ''), '') AS func_mode,
+    -- 解析 SdrDeviceGroup.运行状态：0=实际安装在基站(is_hw_present=TRUE)，1=实际不在基站仅网管存数据(is_hw_present=FALSE)
+    norm_hw_run_status("运行状态") AS hw_run_status,
+    (norm_hw_run_status("运行状态") <> '1') AS is_hw_present,
     _source_file,
     _row_num
   FROM raw_sdr_device_group
@@ -153,6 +185,8 @@ enriched AS (
       ELSE ''
     END AS hw_func,
     d.func_mode,
+    d.hw_run_status,
+    d.is_hw_present,
     d._source_file,
     d._row_num,
     'SDR' AS platform,
