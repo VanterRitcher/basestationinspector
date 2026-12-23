@@ -301,18 +301,23 @@ function buildCanonicalCapKey(ratCaps: Map<string, RatCapLimit>): string {
 
 /**
  * 格式化一个能力组内的「基带板型号」展示文本：
- * - 当组内只有 1 种型号时（即使有 2 块或更多同型号板），只返回纯型号名（如 "BPN0"），
- *   因为板件总块数已由相邻的「现有板数」列体现，不重复写 "BPN0×2"；
- * - 当组内混合了 >= 2 种不同型号（跨型号同支持能力腾挪）时，「现有板数」只展示总块数，
- *   为直观区分各型号构成比例，此处会拼接为 "型号A×数量 + 型号B×数量"（如 "BPL1×2 + BPN0×1"）。
+ * - 当组内只有 1 种型号且仅 1 块板时，返回纯型号名（如 "BPN0"）；
+ * - 当组内只有 1 种型号且数量 >= 2 块时，统一写成 "型号×数量"（如 "BPN0×2"、"BPN0×3"）；
+ * - 当组内混合了 >= 2 种不同型号（跨型号同支持能力腾挪）时，拼接为 "型号A×数量 + 型号B×数量"（如 "BPL1×2 + BPN0×1"）；
+ * - `isMixed` 仅标识是否包含多种不同型号（用于控制槽位明细中是否需要额外附加单板型号标签）。
  */
 function formatGroupModels(boards: SdrBoardInfo[]): { text: string; isMixed: boolean } {
   const counts = new Map<string, number>();
   for (const b of boards) {
     counts.set(b.boardModel, (counts.get(b.boardModel) ?? 0) + 1);
   }
-  if (counts.size <= 1) {
-    return { text: boards[0]?.boardModel ?? '', isMixed: false };
+  if (counts.size === 0) {
+    return { text: '', isMixed: false };
+  }
+  if (counts.size === 1) {
+    const model = boards[0].boardModel;
+    const text = boards.length >= 2 ? `${model}×${boards.length}` : model;
+    return { text, isMixed: false };
   }
   const text = Array.from(counts.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))

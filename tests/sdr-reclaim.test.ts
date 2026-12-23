@@ -535,6 +535,7 @@ async function run(): Promise<void> {
     // Case 1: Standard reclaim (2 + 1 -> 3 on 1 board, 1 fiber move)
     const c1 = byNe('5001');
     assert.ok(c1);
+    assert.equal(String(c1['基带板型号']), 'BPN0×2', 'Single model with count >= 2 must display as 型号×数量');
     assert.equal(Number(c1['腾挪新增可退板数']), 1);
     assert.equal(Number(c1['需倒纤总根数']), 1);
     assert.equal(String(c1['核查结论']), '可腾挪退板(需倒纤)');
@@ -575,6 +576,7 @@ async function run(): Promise<void> {
     // Case 5: Supercell non-split (3x size-2 supercells cannot pack into 2x size-3 boards!)
     const c5 = byNe('5005');
     assert.ok(c5);
+    assert.equal(String(c5['基带板型号']), 'BPN0×3', 'Single model with 3 boards must display as BPN0×3');
     assert.equal(Number(c5['腾挪新增可退板数']), 0, 'Supercells must NEVER be split across boards');
 
     // Case 6: Existing idle board reported separately, SubRack=5 all-in-one excluded
